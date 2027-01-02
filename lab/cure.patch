@@ -1,94 +1,1629 @@
-diff --git a/web/compatibility/src/devices/android/input/press.ts b/web/compatibility/src/devices/android/input/press.ts
-index aa4f3ea..eae7e83 100644
---- a/web/compatibility/src/devices/android/input/press.ts
-+++ b/web/compatibility/src/devices/android/input/press.ts
-@@ -3,7 +3,7 @@
- import type { Rect, Viewport } from '../../../page/contract.ts';
- import { NotPressable, PressCovered, describeControl, type Device, type DeviceInfo, type Point } from '../../device.ts';
- import { armClick, clicked, ClickedElsewhere, pressedAgain } from '../../clicked.ts';
--import { explainMarkers, holdsStill, leftItsPlace, LIFT_EDGE, notDrawnYet, panFor, redrawPartlySeen, resizedMeanwhile, standing, stillAfterKeyboard, untilDrawn, viewMoved, viewText, wentWithPage, type Markers, type Placed } from '../../native.ts';
-+import { explainMarkers, holdsStill, leftItsPlace, LIFT_EDGE, middleInSight, notDrawnYet, panFor, redrawPartlySeen, resizedMeanwhile, standing, stillAfterKeyboard, untilDrawn, viewMoved, viewText, wentWithPage, type Markers, type Placed } from '../../native.ts';
- import type { Emulator } from '../adb.ts';
- import type { BrowserApp } from '../browsers.ts';
- import { checkpoint } from '../../../core/lease.ts';
-@@ -77,8 +77,8 @@ export class Press {
- 		this.#d = device;
- 	}
+diff --git a/web/apps/consumer/src/lib/features/calendar/components/AgendaSheet.svelte b/web/apps/consumer/src/lib/features/calendar/components/AgendaSheet.svelte
+index 1d92e49..faf61fc 100644
+--- a/web/apps/consumer/src/lib/features/calendar/components/AgendaSheet.svelte
++++ b/web/apps/consumer/src/lib/features/calendar/components/AgendaSheet.svelte
+@@ -6,6 +6,7 @@
+ 	import type { IconPlace, TextPlace } from '#lib/ui/labelRoom.ts';
+ 	import { askWindow } from '#lib/ui/leastWindow.ts';
+ 	import { overPage } from '#lib/ui/overPage.ts';
++	import { getPageChrome, hasPageChrome } from '#lib/ui/pageChrome.svelte.ts';
+ 	import { barsUnpinned, onBarsUnpinned, onTabBar } from '#lib/ui/shellBars.ts';
+ 	import { agendaDrag } from './agendaDrag.ts';
+ 	import {
+@@ -171,6 +172,10 @@
+ 	});
+ 	$effect(() => () => askWindow(0));
  
--	/** Where the marked control should be on screen, and how far from it to look first. */
--	async #predict(what: string, rect: Rect, viewport: Viewport): Promise<{ at: Point; radius: number }> {
-+	/** Where the marked control should be on screen, and how far from it to look first. `again`: at the second look. */
-+	async #predict(what: string, rect: Rect, viewport: Viewport, again = false): Promise<{ at: Point; radius: number }> {
- 		const scale = viewport.devicePixelRatio * viewport.visual.scale;
- 		const radius = Math.max(48, (Math.max(rect.width, rect.height) * scale) / 2 + 32);
- 		// `mobile: viewportElementRect` is Appium's, in its web context: a page driven outside Appium
-@@ -97,7 +97,13 @@ export class Press {
- 				const message = firstLine(error);
- 				if (/unknown (command|method)|not (yet )?implemented|unsupported|not a known command/i.test(message))
- 					throw Error(`${what}: mobile: viewportElementRect is missing from this Appium driver (${message}): install uiautomator2 10.8 or later`);
--				throw new OutsideView(`${what}: mobile: viewportElementRect failed (${message}): the control is outside the page's view`, { cause: error });
-+				if (!again || !middleInSight(rect, viewport))
-+					throw new OutsideView(`${what}: mobile: viewportElementRect failed (${message}): the control is outside the page's view`, { cause: error });
-+				// Appium went on saying so after the keyboard had gone, of a link in full view on the screen ("Tag NFC", Chrome 138
-+				// on Android 9, CI run 53256142926): placed as a page driven outside Appium is. The marks prove the place.
-+				const line = `${what}: the driver has it outside the page's view, the page in sight: placed by the page view`;
-+				console.log(`::notice title=Placed by the page view::${this.info.browser}: ${line}`);
-+				this.#notes.actionNotes.push(line);
- 			}
- 		}
- 		const view = pageView(await this.#d.sessions.tree(), this.#d.pkg());
-@@ -190,7 +196,7 @@ export class Press {
- 		if (await this.#panTo(name, before)) return this.#prove(what, retried, lifted, resized);
- 		let near: { at: Point; radius: number };
- 		try {
--			near = await this.#predict(name, before.rect, before.viewport);
-+			near = await this.#predict(name, before.rect, before.viewport, retried);
- 		} catch (error) {
- 			// Sought in view, and out of it a moment later: a sheet still below the screen as it opens, a page
- 			// drawn late after its scroll (Custom Tabs on Android 10 and 17, CI run 52878852159). Sought once more
-diff --git a/web/compatibility/src/devices/android/joined.test.ts b/web/compatibility/src/devices/android/joined.test.ts
-index e6412ac..8e9bbf6 100644
---- a/web/compatibility/src/devices/android/joined.test.ts
-+++ b/web/compatibility/src/devices/android/joined.test.ts
-@@ -364,6 +364,24 @@ test("a control with no mark on the screen gets a finger's scroll where Firefox
- 	}
- });
++	/* It is as high as what it shows over the tab bar. */
++	const chrome = hasPageChrome() ? getPageChrome() : undefined;
++	$effect(() => chrome?.holdTabBarInPlace());
++
+ 	$effect(() => {
+ 		collapsed = low;
+ 		foldedTop = viewport - under - low;
+diff --git a/web/apps/consumer/src/lib/features/calendar/components/Timeline.svelte b/web/apps/consumer/src/lib/features/calendar/components/Timeline.svelte
+index 17579cb..b5f27f9 100644
+--- a/web/apps/consumer/src/lib/features/calendar/components/Timeline.svelte
++++ b/web/apps/consumer/src/lib/features/calendar/components/Timeline.svelte
+@@ -558,6 +558,7 @@
+ 	<div
+ 		class="scroller"
+ 		data-tab-scroll="calendar"
++		data-scrolls-page
+ 		tabindex="-1"
+ 		role="region"
+ 		aria-label={label}
+diff --git a/web/apps/consumer/src/lib/shell/AppShell.svelte b/web/apps/consumer/src/lib/shell/AppShell.svelte
+index 3f47e24..6e832b7 100644
+--- a/web/apps/consumer/src/lib/shell/AppShell.svelte
++++ b/web/apps/consumer/src/lib/shell/AppShell.svelte
+@@ -31,6 +31,7 @@
+ 	import { palettes, theme, themeModes, type Palette } from '#lib/ui/theme.svelte.ts';
+ 	import TopBar from './TopBar.svelte';
+ 	import { barsAside, KeyboardReference, keyboardUp } from './barsAside.ts';
++	import { followBarHides } from './barHides.ts';
+ 	import { followBarRoom } from './barRoom.ts';
+ 	import { compact, expanded } from '#lib/ui/media.ts';
+ 	import { isTypingTarget } from '#lib/ui/platform.ts';
+@@ -155,6 +156,26 @@
+ 		document.documentElement.toggleAttribute('data-tab-bar', tabBar);
+ 		return () => document.documentElement.removeAttribute('data-tab-bar');
+ 	});
++	/*
++	 * Pinned over the page, it gives its room free while the page is read on, and comes back as it is
++	 * scrolled up (`followBarHides`). The styles move it, and with it what stands over it
++	 * (`--tabbar-freed`, tokens.css); nothing is laid out anew.
++	 */
++	let aside = $state(false);
++	let barHides: ReturnType<typeof followBarHides> | undefined;
++	$effect(() => {
++		if (!tabBar || unpinned || chrome.tabBarStays || chrome.fill === 'viewport') return;
++		const followed = (barHides = followBarHides((now) => (aside = now)));
++		return () => {
++			followed.stop();
++			barHides = undefined;
++		};
++	});
++	afterNavigate(() => barHides?.show());
++	$effect(() => {
++		document.documentElement.toggleAttribute('data-tab-bar-aside', aside);
++		return () => document.documentElement.removeAttribute('data-tab-bar-aside');
++	});
  
-+test("a control the driver has outside the page's view is placed by the page view where the page has it in sight, and fails where not", async () => {
-+	for (const inSight of [true, false]) {
-+		const { page } = phone('com.android.chrome', '159.0.8154.112');
-+		const device = await start(CHROME);
-+		const target = page.target as () => { rect: object };
-+		if (!inSight) page.target = () => ({ ...target(), rect: { ...target().rect, y: 2000 } });
-+		appium.failing.push(/viewportElementRect/);
-+		try {
-+			if (inSight) await device.press(BUTTON);
-+			else await assert.rejects(device.press(BUTTON), /the control is outside the page's view/);
-+		} finally {
-+			appium.failing.pop();
-+		}
-+		assert.equal(device.actionNotes!().filter((note) => note.includes('placed by the page view')).length, inSight ? 1 : 0);
-+		await device.close();
+ 	let band = $state<BandStatus>(network.online ? 'online' : 'offline');
+ 	let bandHeight = $state(0);
+diff --git a/web/apps/consumer/src/lib/shell/TabBar.svelte b/web/apps/consumer/src/lib/shell/TabBar.svelte
+index cda7231..22fc9df 100644
+--- a/web/apps/consumer/src/lib/shell/TabBar.svelte
++++ b/web/apps/consumer/src/lib/shell/TabBar.svelte
+@@ -72,7 +72,8 @@
+ 		block-size: var(--tabbar-h);
+ 		margin-inline: auto;
+ 		/* Its gap to the screen's edge, or to the page's end. */
+-		margin-block-end: calc(var(--chrome-bottom) + max(10px, var(--safe-bottom)));
++		--bar-end: calc(var(--chrome-bottom) + max(10px, var(--safe-bottom)));
++		margin-block-end: var(--bar-end);
+ 		padding-inline: var(--bar-pad);
+ 		border-radius: var(--r-xl);
+ 		background: var(--veil-raised);
+@@ -80,6 +81,40 @@
+ 		backdrop-filter: var(--veil-filter);
+ 		box-shadow: var(--elev-3), var(--inner-light);
+ 		view-transition-name: shell-tabbar;
++		--glide: var(--tabbar-comes);
++		--fade: var(--ease-out);
++		transition:
++			translate var(--glide) var(--spring-standard),
++			transform var(--glide) var(--spring-standard),
++			opacity var(--glide) var(--fade);
 +	}
++
++	/*
++	 * Aside while the page is read on (barHides.ts): out of the window with its shadow, and not seen
++	 * through the browser's own bar. It takes no finger, but is still read out, and the focus brings it back.
++	 */
++	:global(html[data-tab-bar-aside]) .tabbar {
++		--glide: var(--tabbar-goes);
++		/* Late: it is seen to slide away, not to vanish. */
++		--fade: var(--ease-in);
++		--away: calc(100% + var(--bar-end) + 24px);
++		translate: 0 var(--away);
++		opacity: 0;
++		pointer-events: none;
++	}
++
++	/* No movement: it fades where it stands. */
++	@media (prefers-reduced-motion: reduce) {
++		.tabbar {
++			transition: opacity var(--dur-base) var(--ease-out);
++		}
++
++		:global(html[data-tab-bar-aside]) .tabbar {
++			transition:
++				opacity var(--dur-base) var(--ease-out),
++				translate 0s var(--dur-base),
++				transform 0s var(--dur-base);
++		}
+ 	}
+ 
+ 	.unpinned {
+diff --git a/web/apps/consumer/src/lib/shell/barHides.test.ts b/web/apps/consumer/src/lib/shell/barHides.test.ts
+new file mode 100644
+index 0000000..cd30199
+--- /dev/null
++++ b/web/apps/consumer/src/lib/shell/barHides.test.ts
+@@ -0,0 +1,258 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { DOWN_PX, UP_PX } from '#lib/ui/scrollTurn.ts';
++import { BarHides, END_PX, followBarHides, THEIRS_MS, WORTH_PX } from './barHides.ts';
++
++// The parser's library loads here: on a busy PC that took longer than a hook may.
++new DOMParser().parseFromString('<body></body>', 'text/html');
++
++/** A page 2000 px longer than its window, scrolled by hand from `y` by each step in turn. */
++function read(y: number, ...steps: number[]) {
++	const bar = new BarHides({ y, end: 2000 });
++	return steps.map((step) => bar.scrolled({ y: (y += step), end: 2000 }, true));
++}
++
++describe('BarHides', () => {
++	it('goes after a clear scroll down, however slow, and not before', () => {
++		expect(read(300, DOWN_PX - 1, 1, 1)).toEqual([false, true, true]);
++		expect(read(0, ...Array<number>(DOWN_PX).fill(1)).lastIndexOf(false)).toBe(DOWN_PX - 2);
++	});
++
++	it('comes back after a smaller one up, counted from the lowest place', () => {
++		expect(read(300, 200, 1 - UP_PX, -1)).toEqual([true, true, false]);
++		expect(read(300, 200, 50, 1 - UP_PX, 5, -5)).toEqual([true, true, true, true, true]);
++	});
++
++	it('keeps still under a finger that is not held still', () => {
++		expect(read(300, 8, -8, 9, -9, 8)).toEqual([false, false, false, false, false]);
++	});
++
++	it('is there at the top, and where iOS lets a page be pulled past it', () => {
++		const bar = new BarHides({ y: 0, end: 2000 });
++		expect(bar.scrolled({ y: 100, end: 2000 }, true)).toBe(true);
++		for (const y of [0, -80, -30, 0]) expect(bar.scrolled({ y, end: 2000 }, true)).toBe(false);
++		// The way back from there is no scroll down.
++		expect(bar.scrolled({ y: DOWN_PX - 1, end: 2000 }, true)).toBe(false);
++	});
++
++	it("is there at the page's end, also as the page springs back from past it", () => {
++		const bar = new BarHides({ y: 1000, end: 2000 });
++		expect(bar.scrolled({ y: 1500, end: 2000 }, true)).toBe(true);
++		for (const y of [2000 - END_PX, 2000, 2070, 2030, 2000])
++			expect(bar.scrolled({ y, end: 2000 }, true)).toBe(false);
++	});
++
++	it('does not go for a few px more of a page', () => {
++		const bar = new BarHides({ y: 0, end: WORTH_PX });
++		expect(bar.scrolled({ y: 60, end: WORTH_PX }, true)).toBe(false);
++		expect(read(2000 - WORTH_PX - DOWN_PX, DOWN_PX + 1)).toEqual([false]);
++		// Aside already, it stays so until the end is near.
++		expect(read(1000, 2000 - WORTH_PX - 1000 - 1, 50)).toEqual([true, true]);
++	});
++
++	it('goes once more of the page has come, as in a list that loads as it is read', () => {
++		const bar = new BarHides({ y: 0, end: 150 });
++		expect(bar.scrolled({ y: 50, end: 150 }, true)).toBe(false);
++		expect(bar.scrolled({ y: 52, end: 1500 }, true)).toBe(true);
++	});
++
++	it('is there wherever the page was brought by a script, and goes again from there', () => {
++		const bar = new BarHides({ y: 0, end: 2000 });
++		expect(bar.scrolled({ y: 700, end: 2000 }, false)).toBe(false);
++		expect(bar.scrolled({ y: 705, end: 2000 }, true)).toBe(false);
++		expect(bar.scrolled({ y: 700 + DOWN_PX, end: 2000 }, true)).toBe(true);
++		expect(bar.scrolled({ y: 1200, end: 2000 }, false)).toBe(false);
++	});
++
++	it('stays as it is where something above came in, and the browser kept what is in sight', () => {
++		const bar = new BarHides({ y: 300, end: 2000 });
++		bar.scrolled({ y: 400, end: 2000 }, true);
++		expect(bar.scrolled({ y: 150, end: 1750 }, false)).toBe(true);
++		expect(bar.scrolled({ y: 550, end: 2150 }, true)).toBe(true);
++		expect(bar.scrolled({ y: 550 - UP_PX, end: 2150 }, true)).toBe(false);
++	});
 +});
 +
- test('a control no mark of which is seen is sought once more, and looked for again only where that moves it', async () => {
- 	// [how often it is scrolled away after it was found, whether it is pressed in the end]
- 	for (const [times, pressed] of [[0, false], [1, true], [9, false]] as const) {
-diff --git a/web/compatibility/src/devices/native.ts b/web/compatibility/src/devices/native.ts
-index 4ca1f66..ba80c61 100644
---- a/web/compatibility/src/devices/native.ts
-+++ b/web/compatibility/src/devices/native.ts
-@@ -71,6 +71,12 @@ export function panFor({ rect, viewport: { innerWidth, innerHeight, visual } }:
- 	return Math.abs(pan.x) > 1 || Math.abs(pan.y) > 1 ? pan : null;
++describe('followBarHides', () => {
++	const size = { height: 800, innerHeight: 800, innerWidth: 390 };
++	let y: number;
++	let told: boolean[];
++	let follow: ReturnType<typeof followBarHides>;
++	let heard: Map<string, (event: object) => void>;
++	let modal: () => void;
++	let windowHeard: () => void;
++
++	beforeEach(() => {
++		vi.useFakeTimers();
++		y = 0;
++		told = [];
++		heard = new Map();
++		Object.assign(size, { height: 800, innerHeight: 800, innerWidth: 390 });
++		const page = new DOMParser().parseFromString(
++			'<body><nav data-shell-tabbar><a>Map</a></nav><div data-scrolls-page></div><ul></ul></body>',
++			'text/html'
++		);
++		const root = page.documentElement;
++		Object.defineProperties(root, {
++			clientHeight: { get: () => size.height },
++			scrollHeight: { value: 4000 }
++		});
++		page.addEventListener = ((type: string, run: (event: object) => void) =>
++			heard.set(type, run)) as unknown as typeof page.addEventListener;
++		vi.stubGlobal('document', page);
++		vi.stubGlobal(
++			'Element',
++			class {
++				static [Symbol.hasInstance] = (of: { closest?: unknown }) => !!of?.closest;
++			}
++		);
++		vi.stubGlobal('window', {
++			get scrollY() {
++				return y;
++			},
++			get innerHeight() {
++				return size.innerHeight;
++			},
++			get innerWidth() {
++				return size.innerWidth;
++			},
++			addEventListener: (_: string, run: () => void) => (windowHeard = run),
++			removeEventListener: () => {}
++		});
++		vi.stubGlobal(
++			'MutationObserver',
++			class {
++				constructor(run: () => void) {
++					modal = run;
++				}
++				observe() {}
++				disconnect() {}
++			}
++		);
++		follow = followBarHides((aside) => told.push(aside));
++	});
++
++	afterEach(() => {
++		vi.useRealTimers();
++		vi.unstubAllGlobals();
++	});
++
++	const tell = (type: string, event: object = {}) => heard.get(type)!(event);
++	const scrollTo = (to: number) => {
++		y = to;
++		tell('scroll', { target: document });
++	};
++	const finger = () => {
++		tell('touchstart', { touches: [{}] });
++		tell('touchmove', { touches: [{}] });
++	};
++	const lift = () => tell('touchend', { touches: [] });
++	const away = () => {
++		finger();
++		scrollTo(400);
++		lift();
++		expect(told).toEqual([true]);
++	};
++
++	it("follows a finger and what it set going, and not a tap's own scroll", () => {
++		finger();
++		scrollTo(200);
++		lift();
++		for (let more = 1; more < 9; more++) {
++			vi.advanceTimersByTime(100);
++			scrollTo(200 + more * 100);
++		}
++		expect(told).toEqual([true]);
++		tell('touchstart', { touches: [{}] });
++		lift();
++		scrollTo(1900);
++		expect(told).toEqual([true, false]);
++	});
++
++	it('stays aside as a second finger comes down on a page still moving', () => {
++		away();
++		tell('touchstart', { touches: [{}] });
++		scrollTo(420);
++		tell('touchmove', { touches: [{}] });
++		scrollTo(460);
++		expect(told).toEqual([true]);
++	});
++
++	it('is there after a scroll of the page itself, once the last of a person is over', () => {
++		away();
++		vi.advanceTimersByTime(THEIRS_MS + 1);
++		scrollTo(900);
++		expect(told).toEqual([true, false]);
++	});
++
++	it('follows a wheel and the keys that scroll', () => {
++		tell('wheel');
++		scrollTo(200);
++		tell('keydown', { key: 'PageUp' });
++		scrollTo(100);
++		expect(told).toEqual([true, false]);
++	});
++
++	it('comes back before Tab moves the focus, and as the focus comes into it', () => {
++		away();
++		tell('keydown', { key: 'Tab' });
++		expect(told).toEqual([true, false]);
++		finger();
++		scrollTo(900);
++		tell('focusin', { target: document.querySelector('nav a') });
++		expect(told).toEqual([true, false, true, false]);
++	});
++
++	it('comes back as a dialog opens', () => {
++		away();
++		modal();
++		expect(told).toEqual([true]);
++		document.documentElement.setAttribute('data-modal-open', '');
++		modal();
++		expect(told).toEqual([true, false]);
++	});
++
++	it("comes back in a window that turns or grows, not as the browser's own bar folds", () => {
++		away();
++		size.innerHeight = 856;
++		windowHeard();
++		expect(told).toEqual([true]);
++		size.height = 1000;
++		windowHeard();
++		expect(told).toEqual([true, false]);
++		finger();
++		scrollTo(900);
++		size.innerWidth = 800;
++		windowHeard();
++		expect(told).toEqual([true, false, true, false]);
++	});
++
++	it('hears a box that scrolls in the place of the page, and no other', () => {
++		const at = (box: Element, scrollTop: number) => {
++			Object.assign(box, { scrollTop });
++			tell('scroll', { target: box });
++		};
++		for (const box of document.querySelectorAll('div, ul'))
++			Object.defineProperties(box, { scrollHeight: { value: 1500 }, clientHeight: { value: 600 } });
++		finger();
++		at(document.querySelector('ul')!, 0);
++		at(document.querySelector('ul')!, 300);
++		expect(told).toEqual([]);
++		// Where it opens counts for nothing, and a wheel's one step from there does.
++		const hours = Object.assign(document.querySelector('div')!, { scrollTop: 300 });
++		tell('wheel');
++		at(hours, 310);
++		expect(told).toEqual([]);
++		at(hours, 400);
++		expect(told).toEqual([true]);
++	});
++
++	it('is there on another page, and once it is no longer followed', () => {
++		away();
++		follow.show();
++		expect(told).toEqual([true, false]);
++		finger();
++		scrollTo(900);
++		follow.stop();
++		expect(told).toEqual([true, false, true, false]);
++	});
++});
+diff --git a/web/apps/consumer/src/lib/shell/barHides.ts b/web/apps/consumer/src/lib/shell/barHides.ts
+new file mode 100644
+index 0000000..9c32988
+--- /dev/null
++++ b/web/apps/consumer/src/lib/shell/barHides.ts
+@@ -0,0 +1,213 @@
++import { KEYBOARD_OCCLUSION_THRESHOLD_PX, pinched } from '#lib/ui/viewport.ts';
++import { ScrollTurn } from '#lib/ui/scrollTurn.ts';
++
++/**
++ * From here to the page's end the tab bar is there: the page keeps room for it there, empty without it.
++ * More than Firefox on Android leaves out of a finger's reach with its bar in place (57 to 75 px, endInReach.ts).
++ */
++export const END_PX = 96;
++
++/** It does not go for less than this of the page still to come: it would be back at once. */
++export const WORTH_PX = 200;
++
++/** How long after the last scroll event, or a finger's or a wheel's, a scroll still counts as theirs. */
++export const THEIRS_MS = 500;
++
++/** Marks a box that scrolls in the page's place (the calendar's hours), with the tab bar over it. */
++const IN_ITS_PLACE = 'data-scrolls-page';
++
++/** Where the page is scrolled to, and how far it can be, in px. */
++export interface ScrolledTo {
++	y: number;
++	end: number;
++}
++
++/**
++ * Whether the tab bar is aside. It goes as the page is read on and comes back as it is scrolled up, and is
++ * there at the page's top and end, where the page is hardly longer than its window, and wherever the page
++ * was brought by anything but a person's own scrolling (an anchor, a place come back to, the focus).
++ */
++export class BarHides {
++	aside = false;
++	#last: ScrolledTo;
++	readonly #turn: ScrollTurn;
++
++	constructor(at: ScrolledTo) {
++		this.#last = BarHides.#within(at);
++		this.#turn = new ScrollTurn(this.#last.y);
++	}
++
++	/** Pulled past its top or its end, as iOS lets a finger, it is at its top or its end. */
++	static #within({ y, end }: ScrolledTo): ScrolledTo {
++		const last = Math.max(0, end);
++		return { y: Math.min(Math.max(0, y), last), end: last };
++	}
++
++	scrolled(to: ScrolledTo, byHand: boolean): boolean {
++		const { y, end } = BarHides.#within(to);
++		const moved = y - this.#last.y;
++		const grew = end - this.#last.end;
++		this.#last = { y, end };
++		// Something above came in or went, and the browser kept what is on the screen in its place.
++		if (moved !== 0 && grew !== 0 && Math.abs(moved - grew) <= 1) this.#turn.from(y);
++		else if (!byHand || y <= 0 || end - y <= END_PX) return this.show();
++		else {
++			const down = this.#turn.to(y);
++			this.aside = down && (this.aside || end - y >= WORTH_PX);
++		}
++		return this.aside;
++	}
++
++	/** It is there, until the page is read on again. */
++	show(): false {
++		this.#turn.from(this.#last.y, false);
++		return (this.aside = false);
++	}
++
++	/** The page is another, or is looked at another way: as it is, counted from there. */
++	from(at: ScrolledTo): void {
++		this.#last = BarHides.#within(at);
++		this.#turn.from(this.#last.y);
++	}
++}
++
++const SCROLL_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'End', 'Home', ' ']);
++
++const scrolledTo = (box: Element): ScrolledTo =>
++	box === document.documentElement
++		? { y: window.scrollY, end: box.scrollHeight - window.innerHeight }
++		: { y: box.scrollTop, end: box.scrollHeight - box.clientHeight };
++
++/** What scrolled, where it is the page or a box in its place. */
++function pageOf(target: EventTarget | null): Element | null {
++	if (target === document) return document.documentElement;
++	return target instanceof Element && target.hasAttribute(IN_ITS_PLACE) ? target : null;
++}
++
++/**
++ * Tells `tell` whether the tab bar is to stand aside, whenever that changes, starting from there. It is
++ * asked for by `show` where the page cannot tell by itself (another page opened).
++ *
++ * A screen reader's finger cannot be told from another on the web, as Android's own bars do, which then
++ * stay: but it moves the page from one thing to the next by the browser, not by a person's scrolling, and
++ * so the bar is there.
++ */
++export function followBarHides(tell: (aside: boolean) => void) {
++	const root = document.documentElement;
++	let box: Element = root;
++	const bar = new BarHides(scrolledTo(box));
++	let told = false;
++	const say = (aside: boolean) => {
++		if (aside !== told) tell((told = aside));
++	};
++	const show = () => say(bar.show());
++
++	/** The page is scrolled by a person: their finger, its momentum, a wheel, a key, the scrollbar. */
++	let theirs = false;
++	let held = false;
++	let quiet: ReturnType<typeof setTimeout> | undefined;
++	const settle = () => {
++		clearTimeout(quiet);
++		quiet = setTimeout(() => (theirs &&= held), THEIRS_MS);
++	};
++	const scrolls = () => {
++		theirs = true;
++		settle();
++	};
++	/**
++	 * Where the page and a box in its place stand as a person begins: either may be what they scroll, and a
++	 * wheel takes it all the way in one step.
++	 */
++	let begun = new Map<Element, ScrolledTo>();
++	const begins = () => {
++		const inPlace = document.querySelectorAll(`[${IN_ITS_PLACE}]`);
++		begun = new Map([root, ...inPlace].map((each) => [each, scrolledTo(each)]));
++	};
++	const byWheel = () => {
++		begins();
++		scrolls();
++	};
++	let drew = false;
++	const down = () => {
++		begins();
++		held = true;
++		drew = false;
++	};
++	const draws = () => {
++		drew = true;
++		scrolls();
++	};
++	/** A tap stops what the last finger set going: what scrolls after it is the page's own doing. */
++	const up = (event: TouchEvent) => {
++		held = event.touches.length > 0;
++		theirs &&= drew;
++		settle();
++	};
++	/** With a mouse, on the page's own scrollbar. */
++	const pressed = (event: PointerEvent) => {
++		if (event.pointerType === 'mouse') theirs = event.target === root;
++	};
++	const key = (event: KeyboardEvent) => {
++		// Before the focus moves, so that it can move into the bar; and nothing it comes to is beside it.
++		if (event.key === 'Tab') show();
++		if (SCROLL_KEYS.has(event.key)) byWheel();
++		else theirs = false;
++	};
++	const scrolled = ({ target }: Event) => {
++		const from = pageOf(target);
++		if (!from) return;
++		const to = scrolledTo(from);
++		if (theirs) settle();
++		if (from !== box) {
++			box = from;
++			bar.from(begun.get(box) ?? to);
++		}
++		// Enlarged with two fingers, the window is moved over the page: the bar stays as it is.
++		if (pinched()) bar.from(to);
++		else say(bar.scrolled(to, theirs));
++	};
++	const focused = ({ target }: FocusEvent) => {
++		if (target instanceof Element && target.closest('[data-shell-tabbar]')) show();
++	};
++
++	/* By the height with the browser's own bars out, which does not change as they fold: that is no new window. */
++	let width = window.innerWidth;
++	let height = root.clientHeight;
++	const resized = () => {
++		const turned = window.innerWidth !== width;
++		const grown = Math.abs(root.clientHeight - height) > KEYBOARD_OCCLUSION_THRESHOLD_PX;
++		if (!turned && !grown) return;
++		width = window.innerWidth;
++		height = root.clientHeight;
++		show();
++	};
++
++	/* A dialog takes the page away from under the finger: the bar is back before the page is. */
++	const modal = new MutationObserver(() => root.hasAttribute('data-modal-open') && show());
++	modal.observe(root, { attributeFilter: ['data-modal-open'] });
++
++	const listening = { capture: true, passive: true };
++	const heard = [
++		['scroll', scrolled],
++		['touchstart', down],
++		['touchmove', draws],
++		['touchend', up],
++		['touchcancel', up],
++		['wheel', byWheel],
++		['pointerdown', pressed],
++		['keydown', key],
++		['focusin', focused]
++	] as [string, EventListener][];
++	for (const [type, run] of heard) document.addEventListener(type, run, listening);
++	window.addEventListener('resize', resized);
++	return {
++		show,
++		stop: () => {
++			clearTimeout(quiet);
++			modal.disconnect();
++			for (const [type, run] of heard) document.removeEventListener(type, run, listening);
++			window.removeEventListener('resize', resized);
++			say(false);
++		}
++	};
++}
+diff --git a/web/apps/consumer/src/lib/ui/ActionBar.svelte b/web/apps/consumer/src/lib/ui/ActionBar.svelte
+index 3c0f54c..5191024 100644
+--- a/web/apps/consumer/src/lib/ui/ActionBar.svelte
++++ b/web/apps/consumer/src/lib/ui/ActionBar.svelte
+@@ -8,6 +8,7 @@
+ -->
+ <script lang="ts">
+ 	import type { Snippet } from 'svelte';
++	import { glideWithTabBar } from './glideWithTabBar.ts';
+ 	import { overPage } from './overPage.ts';
+ 	import { pinIfRoom } from './pinIfRoom.ts';
+ 	import { roomAtEnd } from './roomAtEnd.ts';
+@@ -62,6 +63,7 @@
+ 	{@attach pinIfRoom(GAP)}
+ 	{@attach roomAtEnd(more)}
+ 	{@attach foot && overPage}
++	{@attach !foot && glideWithTabBar}
+ >
+ 	{@render notice?.()}
+ 	<div class="row">
+@@ -80,7 +82,8 @@
+ 	.bar {
+ 		--bar-pad: 10px;
+ 		position: sticky;
+-		inset-block-end: calc(var(--shell-inset-bottom) + 10px);
++		--bar-end: calc(var(--shell-inset-bottom) + 10px);
++		inset-block-end: var(--bar-end);
+ 		z-index: var(--z-sticky);
+ 		display: grid;
+ 		grid-template-columns: minmax(0, 1fr);
+@@ -89,6 +92,11 @@
+ 		box-shadow: var(--elev-3), var(--inner-light);
+ 	}
+ 
++	/* In the place the tab bar gives free (`glideWithTabBar`). */
++	:global(html[data-tab-bar-aside]) .bar:not(:global([data-unpinned])) {
++		inset-block-end: calc(var(--bar-end) - var(--tabbar-freed));
++	}
++
+ 	.row {
+ 		display: flex;
+ 		flex-wrap: wrap;
+diff --git a/web/apps/consumer/src/lib/ui/Fab.svelte b/web/apps/consumer/src/lib/ui/Fab.svelte
+index e21603b..af1a0af 100644
+--- a/web/apps/consumer/src/lib/ui/Fab.svelte
++++ b/web/apps/consumer/src/lib/ui/Fab.svelte
+@@ -15,7 +15,8 @@
+ 	import { expanded } from './media.ts';
+ 	import { overPage } from './overPage.ts';
+ 	import type { PopoverTriggerProps } from './Popover.svelte';
+-	import { onBarsUnpinned, onTabBar, shellBars } from './shellBars.ts';
++	import { ScrollTurn } from './scrollTurn.ts';
++	import { onBarsUnpinned, onTabBar, onTabBarAside, shellBars, tabBarAside } from './shellBars.ts';
+ 	import { tooltip } from './tooltip.svelte.ts';
+ 	import { internalHref, type Href, type Icon } from './types.ts';
+ 
+@@ -69,12 +70,15 @@
+ 	const link = $derived(internalHref(href));
+ 	/** Down the page the button folds to its icon, out of the reader's way; back up, it unfolds. */
+ 	let scrolledDown = $state(false);
++	/** The tab bar stands aside, also where the page's own box scrolls: folded, it goes down into the free place. */
++	let barAside = $state(tabBarAside());
++	$effect(() => onTabBarAside((aside) => (barAside = aside)));
+ 	let tight = $state(false);
+ 	/** In a low window it stands beside the tab bar instead of above it. */
+ 	let beside = $state(false);
+ 	/** It has found its place: until then it takes it at once, not seen folding as the page opens. */
+ 	let settled = $state(false);
+-	const folded = $derived(secondary || scrolledDown || tight);
++	const folded = $derived(secondary || scrolledDown || barAside || tight);
+ 	const hidden = $derived(fade >= 0.9);
+ 	const accessibleLabel = $derived(
+ 		folded ? (flagged && flaggedHint ? `${label} · ${flaggedHint}` : label) : undefined
+@@ -84,18 +88,11 @@
+ 	);
+ 
+ 	function foldOnScroll() {
+-		let last = window.scrollY;
+-		return on(
+-			window,
+-			'scroll',
+-			() => {
+-				const y = window.scrollY;
+-				if (Math.abs(y - last) < 8) return;
+-				scrolledDown = y > last && y > 0;
+-				last = y;
+-			},
+-			{ passive: true }
+-		);
++		// As the tab bar goes and comes back (barHides.ts), so that the two are one movement.
++		const turn = new ScrollTurn(window.scrollY);
++		return on(window, 'scroll', () => (scrolledDown = turn.to(Math.max(0, window.scrollY))), {
++			passive: true
++		});
+ 	}
+ 
+ 	/** Told on only where it moved: `clearOf` may be made from it, and a new one measures again. */
+@@ -251,10 +248,28 @@
+ 		white-space: nowrap;
+ 		touch-action: manipulation;
+ 		transform-origin: bottom right;
++		--fab-glide: var(--tabbar-comes);
+ 		transition:
+ 			padding var(--dur-base) var(--ease-out),
+ 			background-color var(--dur-fast) var(--ease-out),
+-			transform var(--dur-spring) var(--spring-pop);
++			transform var(--dur-spring) var(--spring-pop),
++			translate var(--fab-glide) var(--spring-standard);
++	}
++
++	/* Down into the place the tab bar gives free, with it; level with the bar it stands there already. */
++	:global(html[data-tab-bar-aside]) .fab:not(.beside) {
++		--fab-glide: var(--tabbar-goes);
++		translate: 0 var(--tabbar-freed);
++	}
++
++	/* Moved by its transform there, which must not overshoot the window's edge. */
++	@supports not (translate: 0) {
++		.fab {
++			transition:
++				padding var(--dur-base) var(--ease-out),
++				background-color var(--dur-fast) var(--ease-out),
++				transform var(--fab-glide) var(--spring-standard);
++		}
+ 	}
+ 
+ 	.fab.faded {
+@@ -290,8 +305,9 @@
+ 		overflow: hidden;
+ 		max-inline-size: 16em;
+ 		padding-inline-start: var(--fab-gap);
++		/* It unfolds while the button comes up with the tab bar: most of this width is more than it needs. */
+ 		transition:
+-			max-inline-size var(--dur-base) var(--ease-out),
++			max-inline-size var(--tabbar-comes) var(--ease-in-out),
+ 			padding var(--dur-base) var(--ease-out),
+ 			opacity var(--dur-fast) var(--ease-out);
+ 	}
+@@ -335,6 +351,8 @@
+ 	}
+ 
+ 	.folded .label {
++		transition-duration: var(--dur-base), var(--dur-base), var(--dur-fast);
++		transition-timing-function: var(--ease-out);
+ 		max-inline-size: 0;
+ 		padding-inline-start: 0;
+ 		opacity: 0;
+@@ -356,7 +374,7 @@
+ 
+ 	.fab:not(.unavailable, .faded):active {
+ 		transform: scale(0.96);
+-		transition-duration: var(--dur-base), var(--dur-fast), var(--dur-instant);
++		transition-duration: var(--dur-base), var(--dur-fast), var(--dur-instant), var(--fab-glide);
+ 	}
+ 
+ 	.fab:focus-visible {
+diff --git a/web/apps/consumer/src/lib/ui/ToastHost.svelte b/web/apps/consumer/src/lib/ui/ToastHost.svelte
+index aca6588..30004af 100644
+--- a/web/apps/consumer/src/lib/ui/ToastHost.svelte
++++ b/web/apps/consumer/src/lib/ui/ToastHost.svelte
+@@ -355,6 +355,13 @@
+ 		overflow: visible;
+ 		background: none;
+ 		pointer-events: none;
++		transition: translate var(--toast-move, var(--tabbar-comes)) var(--spring-standard);
++	}
++
++	/* Down with the tab bar and the page's buttons, and up again. */
++	:global(html[data-tab-bar-aside]) .toaster {
++		translate: 0 var(--tabbar-freed);
++		transition-duration: var(--toast-move, var(--tabbar-goes));
+ 	}
+ 
+ 	/* At once, not as its toasts fade away. */
+@@ -418,6 +425,7 @@
+ 	}
+ 
+ 	@media (prefers-reduced-motion: reduce) {
++		.toaster,
+ 		.stack {
+ 			transition: none;
+ 		}
+diff --git a/web/apps/consumer/src/lib/ui/glideWithTabBar.test.ts b/web/apps/consumer/src/lib/ui/glideWithTabBar.test.ts
+new file mode 100644
+index 0000000..59a5e25
+--- /dev/null
++++ b/web/apps/consumer/src/lib/ui/glideWithTabBar.test.ts
+@@ -0,0 +1,90 @@
++import { beforeEach, expect, it, vi } from 'vitest';
++import { glideWithTabBar } from './glideWithTabBar.ts';
++
++// Node lays nothing out: where the bar stands is the test's, by what its style says.
++vi.mock('./media.ts', () => ({ reducedMotion: { current: false } }));
++
++let aside: boolean;
++let told: () => void;
++/** How far a glide under way is still from its end. */
++let under: number;
++let glides: { from: string; duration: number }[];
++
++beforeEach(() => {
++	aside = false;
++	under = 0;
++	glides = [];
++	vi.stubGlobal('document', { documentElement: { hasAttribute: () => aside } });
++	vi.stubGlobal(
++		'MutationObserver',
++		class {
++			constructor(run: () => void) {
++				told = run;
++			}
++			observe() {}
++			disconnect() {}
++		}
++	);
++	vi.stubGlobal(
++		'DOMMatrix',
++		class {
++			m42 = under;
++		}
++	);
++	return () => vi.unstubAllGlobals();
++});
++
++/** A bar that sticks over the tab bar, or with `own` stands that far up, in its own place in the page. */
++function bar({ own = Infinity, position = 'sticky', held = '' } = {}) {
++	const style = {
++		position: held,
++		insetBlockEnd: '',
++		removeProperty: () => (style.insetBlockEnd = '')
++	};
++	const element = {
++		style,
++		getBoundingClientRect: () => {
++			const low = style.insetBlockEnd ? style.insetBlockEnd !== 'var(--bar-end)' : aside;
++			return { top: Math.min(own, low ? 774 : 700) };
++		},
++		animate: ({ transform }: { transform: string[] }, { duration }: { duration: number }) => {
++			glides.push({ from: transform[0], duration });
++			return { cancel() {} };
++		}
++	};
++	vi.stubGlobal('getComputedStyle', () => ({
++		position,
++		transform: 'none',
++		getPropertyValue: (name: string) =>
++			({ '--tabbar-goes': '240ms', '--tabbar-comes': '.3s' })[name] ?? 'ease'
++	}));
++	glideWithTabBar(element as unknown as HTMLElement);
++	return (to: boolean) => {
++		aside = to;
++		told();
++	};
++}
++
++it('glides from where it stood, and turned round on its way from where it is', () => {
++	const turn = bar();
++	turn(true);
++	under = -30;
++	turn(false);
++	expect(glides).toEqual([
++		{ from: 'translateY(-74px)', duration: 240 },
++		{ from: 'translateY(44px)', duration: 300 }
++	]);
++});
++
++it('stays in its own place at the end of its page, and goes only as far as there', () => {
++	bar({ own: 650 })(true);
++	expect(glides).toEqual([]);
++	bar({ own: 720 })(true);
++	expect(glides).toEqual([{ from: 'translateY(-20px)', duration: 240 }]);
++});
++
++it('leaves a bar alone that is let go of, or that something else holds', () => {
++	bar({ position: 'relative' })(true);
++	bar({ held: 'static' })(true);
++	expect(glides).toEqual([]);
++});
+diff --git a/web/apps/consumer/src/lib/ui/glideWithTabBar.ts b/web/apps/consumer/src/lib/ui/glideWithTabBar.ts
+new file mode 100644
+index 0000000..3452791
+--- /dev/null
++++ b/web/apps/consumer/src/lib/ui/glideWithTabBar.ts
+@@ -0,0 +1,45 @@
++import type { Attachment } from 'svelte/attachments';
++import { reducedMotion } from './media.ts';
++import { onTabBarAside } from './shellBars.ts';
++
++const ms = (time: string) => parseFloat(time) * (/\dms$/.test(time) ? 1 : 1000);
++
++/**
++ * For a bar that sticks over the phone's tab bar (ActionBar): as that goes or comes back, the bar's style
++ * gives it its new place at once, and from the old one it glides there with the tab bar. By a transform
++ * from what is measured, not a fixed way down: at the end of its page it stands in its own place, and stays.
++ */
++export const glideWithTabBar: Attachment<HTMLElement> = (bar) => {
++	let glide: Animation | undefined;
++	const move = (aside: boolean) => {
++		// One that stands in the page keeps its place, and one whose place is written in its style is
++		// held by something else (underThumb).
++		if (reducedMotion.current || bar.style.position) return;
++		if (getComputedStyle(bar).position !== 'sticky') return;
++		// Turned round on its way, it goes on from where it is.
++		const under = glide ? new DOMMatrix(getComputedStyle(bar).transform).m42 : 0;
++		glide?.cancel();
++		const top = () => bar.getBoundingClientRect().top;
++		const now = top();
++		bar.style.insetBlockEnd = aside
++			? 'var(--bar-end)'
++			: 'calc(var(--bar-end) - var(--tabbar-freed))';
++		const by = top() + under - now;
++		bar.style.removeProperty('inset-block-end');
++		if (Math.abs(by) < 1) return;
++		const style = getComputedStyle(bar);
++		glide = bar.animate(
++			{ transform: [`translateY(${by}px)`, 'none'] },
++			{
++				duration: ms(style.getPropertyValue(aside ? '--tabbar-goes' : '--tabbar-comes').trim()),
++				easing: style.getPropertyValue('--spring-standard').trim()
++			}
++		);
++		glide.onfinish = () => (glide = undefined);
++	};
++	const stop = onTabBarAside(move);
++	return () => {
++		stop();
++		glide?.cancel();
++	};
++};
+diff --git a/web/apps/consumer/src/lib/ui/pageChrome.svelte.ts b/web/apps/consumer/src/lib/ui/pageChrome.svelte.ts
+index 00e2599..ffbb578 100644
+--- a/web/apps/consumer/src/lib/ui/pageChrome.svelte.ts
++++ b/web/apps/consumer/src/lib/ui/pageChrome.svelte.ts
+@@ -136,6 +136,19 @@ export class PageChrome {
+ 		return once(() => untrack(() => this.#tabBarHidden--));
+ 	}
+ 
++	#tabBarStays = $state(0);
++
++	/** A sheet of the page stands under the phone's tab bar and is laid out by it: the bar stays as it scrolls. */
++	get tabBarStays(): boolean {
++		return this.#tabBarStays > 0;
++	}
++
++	/** Keeps it until the returned release is called. Untracked, as above. */
++	holdTabBarInPlace(): () => void {
++		untrack(() => this.#tabBarStays++);
++		return once(() => untrack(() => this.#tabBarStays--));
++	}
++
+ 	#fill = $state(0);
+ 	#fillViewport = $state(0);
+ 
+diff --git a/web/apps/consumer/src/lib/ui/roomAtEnd.test.ts b/web/apps/consumer/src/lib/ui/roomAtEnd.test.ts
+index 50f88b7..79337f4 100644
+--- a/web/apps/consumer/src/lib/ui/roomAtEnd.test.ts
++++ b/web/apps/consumer/src/lib/ui/roomAtEnd.test.ts
+@@ -38,7 +38,7 @@ describe('roomAtEnd', () => {
+ 	beforeEach(() => {
+ 		style.scrollPaddingBlockEnd = '';
+ 		Object.assign(barStyle, { bottom: '0px', position: 'sticky' });
+-		vi.stubGlobal('document', { documentElement: { style } });
++		vi.stubGlobal('document', { documentElement: { style, hasAttribute: () => false } });
+ 		vi.stubGlobal('window', new EventTarget());
+ 		vi.stubGlobal('ResizeObserver', SizeObserver);
+ 		vi.stubGlobal('MutationObserver', Observer);
+diff --git a/web/apps/consumer/src/lib/ui/roomAtEnd.ts b/web/apps/consumer/src/lib/ui/roomAtEnd.ts
+index 1bfb272..e05202a 100644
+--- a/web/apps/consumer/src/lib/ui/roomAtEnd.ts
++++ b/web/apps/consumer/src/lib/ui/roomAtEnd.ts
+@@ -1,5 +1,5 @@
+ import type { Attachment } from 'svelte/attachments';
+-import { onBarsUnpinned } from './shellBars.ts';
++import { onBarsUnpinned, onTabBarAside } from './shellBars.ts';
+ 
+ /**
+  * A bar pinned over the page's end keeps its height free in the page's scroll padding: what the
+@@ -28,11 +28,13 @@ export function roomAtEnd(more = 8): Attachment<HTMLElement> {
+ 		// Its style too: where it stands is written there (underThumb), and how much of it stays (the quiz's).
+ 		pinned.observe(bar, { attributeFilter: ['data-unpinned', 'style'] });
+ 		const stopBars = onBarsUnpinned(update);
++		const stopAside = onTabBarAside(update);
+ 		window.addEventListener('resize', update);
+ 		return () => {
+ 			size.disconnect();
+ 			pinned.disconnect();
+ 			stopBars();
++			stopAside();
+ 			window.removeEventListener('resize', update);
+ 			root.style.scrollPaddingBlockEnd = before;
+ 		};
+diff --git a/web/apps/consumer/src/lib/ui/scrollTurn.ts b/web/apps/consumer/src/lib/ui/scrollTurn.ts
+new file mode 100644
+index 0000000..785eb34
+--- /dev/null
++++ b/web/apps/consumer/src/lib/ui/scrollTurn.ts
+@@ -0,0 +1,39 @@
++/** So far down the page in one go, and the reader is reading on. */
++export const DOWN_PX = 24;
++
++/**
++ * So far back up, and they are looking for something: less than down, for what comes back is wanted at
++ * once, and more than a finger that is not held still.
++ */
++export const UP_PX = 10;
++
++/**
++ * Which way a page is being read, from where it is scrolled to. Counted from where it last turned, not
++ * from one event to the next: a slow finger gives one pixel at a time.
++ */
++export class ScrollTurn {
++	/** Reading on, down the page. */
++	down = false;
++	/** The furthest place since it last turned. */
++	#from: number;
++
++	constructor(y: number) {
++		this.#from = y;
++	}
++
++	/** The page is at `y` now; whether it is being read on. */
++	to(y: number): boolean {
++		this.#from = this.down ? Math.max(this.#from, y) : Math.min(this.#from, y);
++		if (this.down ? this.#from - y >= UP_PX : y - this.#from >= DOWN_PX) {
++			this.down = !this.down;
++			this.#from = y;
++		}
++		return this.down;
++	}
++
++	/** Counts from here again, as it is or, with `down`, as it is to be. */
++	from(y: number, down = this.down): void {
++		this.#from = y;
++		this.down = down;
++	}
++}
+diff --git a/web/apps/consumer/src/lib/ui/shellBars.test.ts b/web/apps/consumer/src/lib/ui/shellBars.test.ts
+new file mode 100644
+index 0000000..014e530
+--- /dev/null
++++ b/web/apps/consumer/src/lib/ui/shellBars.test.ts
+@@ -0,0 +1,30 @@
++import { afterEach, beforeEach, expect, it, vi } from 'vitest';
++import { barsCover } from './shellBars.ts';
++
++// A window 800 px high, its bars laid out by hand: the top bar 56 px, the tab bar from 726 to 790.
++let aside: boolean;
++
++beforeEach(() => {
++	aside = false;
++	vi.stubGlobal('window', { innerHeight: 800, scrollY: 0 });
++	const box = (top: number, bottom: number) => ({ top, bottom, height: bottom - top });
++	const bars: Record<string, object> = {
++		'[data-shell-topbar]': { getBoundingClientRect: () => box(0, 56) },
++		'[data-shell-tabbar]': {
++			offsetTop: 726,
++			getBoundingClientRect: () => (aside ? box(824, 888) : box(726, 790))
++		}
++	};
++	vi.stubGlobal('document', {
++		documentElement: { hasAttribute: (name: string) => aside && name === 'data-tab-bar-aside' },
++		querySelector: (css: string) => bars[css]
++	});
++});
++
++afterEach(() => vi.unstubAllGlobals());
++
++it('counts a tab bar that stands aside as if it were there, for what is pinned by the room left', () => {
++	expect(barsCover()).toBe(56 + 74);
++	aside = true;
++	expect(barsCover()).toBe(56 + 74);
++});
+diff --git a/web/apps/consumer/src/lib/ui/shellBars.ts b/web/apps/consumer/src/lib/ui/shellBars.ts
+index f1e381a..732b08d 100644
+--- a/web/apps/consumer/src/lib/ui/shellBars.ts
++++ b/web/apps/consumer/src/lib/ui/shellBars.ts
+@@ -27,6 +27,17 @@ export const onBarsUnpinned = (listener: () => void) => onRoot(UNPINNED, listene
+  */
+ export const onTabBar = (listener: () => void) => onRoot('data-tab-bar', listener);
+ 
++const ASIDE = 'data-tab-bar-aside';
++
++/**
++ * Calls `listener` with whether the phone's tab bar stands aside, whenever that changes, until the
++ * function returned is called: it goes as the page is read on, and comes back (barHides.ts).
++ */
++export const onTabBarAside = (listener: (aside: boolean) => void) =>
++	onRoot(ASIDE, () => listener(tabBarAside()));
++
++export const tabBarAside = () => document.documentElement.hasAttribute(ASIDE);
++
+ /**
+  * What the shell's bars take of a page they are pinned over, in px, whether they are now or not
+  * (`barsUnpinned`): unpinned, a bar keeps its height, and the tab bar the margin that is its gap to the
+@@ -45,7 +56,7 @@ export function barsTake(): number {
+ /**
+  * What they cover of the visible area now, in px: the top bar above, the tab bar below, less what the
+  * keyboard hides of them. Nothing while they are unpinned: they are then part of the page, in sight or
+- * not as it scrolls.
++ * not as it scrolls. A tab bar that stands aside counts as if it were there: it is back at any moment.
+  */
+ export function barsCover(): number {
+ 	if (barsUnpinned()) return 0;
+@@ -57,8 +68,9 @@ export function barsCover(): number {
+ 	const { top, tabs } = shellBars();
+ 	const above = top?.getBoundingClientRect();
+ 	const below = tabs?.getBoundingClientRect();
++	const moved = tabs && below && tabBarAside() ? below.top - tabs.offsetTop : 0;
+ 	return (
+ 		(above?.height ? Math.max(0, above.bottom - start) : 0) +
+-		(below?.height ? Math.max(0, end - below.top) : 0)
++		(below?.height ? Math.max(0, end - below.top + moved) : 0)
+ 	);
+ }
+diff --git a/web/apps/consumer/src/lib/ui/underThumb.ts b/web/apps/consumer/src/lib/ui/underThumb.ts
+index e88824c..42122fc 100644
+--- a/web/apps/consumer/src/lib/ui/underThumb.ts
++++ b/web/apps/consumer/src/lib/ui/underThumb.ts
+@@ -1,5 +1,6 @@
+ import type { Attachment } from 'svelte/attachments';
+ import { containersHoldFixed, outermostContainer } from './overPage.ts';
++import { onTabBarAside } from './shellBars.ts';
+ import {
+ 	KEYBOARD_OCCLUSION_THRESHOLD_PX,
+ 	onViewportChange,
+@@ -189,6 +190,7 @@ export const underThumb: Attachment<HTMLElement> = (bar) => {
+ 	window.addEventListener('resize', follow);
+ 	window.addEventListener('scroll', look, { passive: true });
+ 	const stopLooks = onViewportChange(look);
++	const stopBar = onTabBarAside(follow);
+ 	follow();
+ 	return () => {
+ 		back();
+@@ -198,5 +200,6 @@ export const underThumb: Attachment<HTMLElement> = (bar) => {
+ 		window.removeEventListener('resize', follow);
+ 		window.removeEventListener('scroll', look);
+ 		stopLooks();
++		stopBar();
+ 	};
+ };
+diff --git a/web/compatibility/src/page/audit.ts b/web/compatibility/src/page/audit.ts
+index 7832058..5da5939 100644
+--- a/web/compatibility/src/page/audit.ts
++++ b/web/compatibility/src/page/audit.ts
+@@ -13,6 +13,7 @@ import { sideways, widerThanShown } from './width.ts';
+ import { look, sticks, stillClear } from './reach.ts';
+ import { barUnderWindow, endOutOfReach } from './ending.ts';
+ import { adrift, headingsCovered, same } from './fixed.ts';
++import { tabBarBack } from './tabBar.ts';
+ 
+ /** The box `e` scrolls in or, `position: sticky`, sticks to; none where that is the window. */
+ function scroller(e: Element): Element | null {
+@@ -200,6 +201,8 @@ export async function audit(scope?: string | null, bareBox = false): Promise<Aud
+ 	const root = scope ? document.querySelector(scope) : (topLayer()?.element ?? document.body);
+ 	if (!root) return [{ rule: 'missing', scope: String(scope) }];
+ 	couldNotRead();
++	// After a finger's swipe the tab bar is aside: every check is of the page with it over the page.
++	if (root === document.body) await tabBarBack();
+ 	problems.push(
+ 		...collect('the width of the page', () => [sideways()]),
+ 		...collect('the width of the screen', widerThanShown),
+diff --git a/web/compatibility/src/page/ending.ts b/web/compatibility/src/page/ending.ts
+index bc417ce..35c3b98 100644
+--- a/web/compatibility/src/page/ending.ts
++++ b/web/compatibility/src/page/ending.ts
+@@ -2,6 +2,7 @@
+ import { collect, describe, frames, ownText, pause, scrollWindow, shown, styleOf } from './dom.ts';
+ import type { AuditFinding } from './findings.ts';
+ import { fixedPart, uncut } from './fixed.ts';
++import { tabBar, tabBarTop } from './tabBar.ts';
+ 
+ /** Where the part of an element that its boxes let show ends: a list that scrolls in a box ends with it. */
+ function shownEnd(e: Element, main: Element) {
+@@ -77,7 +78,8 @@ function lastOf(texts: Element[]): Element | undefined {
+ export function* endOutOfReach(): Generator<AuditFinding> {
+ 	const html = document.documentElement;
+ 	scrollWindow({ top: html.scrollHeight });
+-	const bar = [...document.querySelectorAll('[data-shell-tabbar]')].find(shown);
++	// Aside or there: at the page's end it is there, and must cover none of it.
++	const bar = tabBar();
+ 	const main = document.querySelector('main');
+ 	if (!main) return;
+ 	const texts = textsOf(main).filter((e) => !inBar(e, main));
+@@ -87,7 +89,7 @@ export function* endOutOfReach(): Generator<AuditFinding> {
+ 	// cuts a little of its letters' box as well, and a text for screen readers is 1 px wide.
+ 	const hidden = (): 'under the tab bar' | 'cut off' | undefined => {
+ 		const r = last!.getBoundingClientRect();
+-		if (r.bottom > bar!.getBoundingClientRect().top + 1) return 'under the tab bar';
++		if (r.bottom > tabBarTop(bar!) + 1) return 'under the tab bar';
+ 		const left = uncut(r, last!.parentElement!, main);
+ 		return left.width > 1 && left.height < 0.6 * Math.min(r.height, 16) ? 'cut off' : undefined;
+ 	};
+diff --git a/web/compatibility/src/page/index.ts b/web/compatibility/src/page/index.ts
+index df77579..f0c28f5 100644
+--- a/web/compatibility/src/page/index.ts
++++ b/web/compatibility/src/page/index.ts
+@@ -43,6 +43,8 @@ import { closeSheet, closer, depth, dialogPlaces, layer, lowerSheet, lowest, ope
+ import { iconSize, lineWidths, rootSize, smallTexts, textSize } from './textSize.ts';
+ import { screenful, textSpacing } from './spacing.ts';
+ import { sweep } from './sweep.ts';
++import { tabBarState } from './tabBar.ts';
++import { labSeen, labWatch } from './labBar.ts';
+ import { translate } from './translate.ts';
+ import { contentTexts, mainHeading, mainTexts, plainTexts } from './words.ts';
+ 
+@@ -64,6 +66,9 @@ export const api = {
+ 	onePlace,
+ 	onePlaceStill,
+ 	endAsLeft,
++	tabBarState,
++	labWatch,
++	labSeen,
+ 	inReach,
+ 	panFrom,
+ 	url,
+diff --git a/web/compatibility/src/page/labBar.ts b/web/compatibility/src/page/labBar.ts
+new file mode 100644
+index 0000000..c4dfe1b
+--- /dev/null
++++ b/web/compatibility/src/page/labBar.ts
+@@ -0,0 +1,39 @@
++// A lab: what the tab bar and the round button do from frame to frame while a finger scrolls.
++let rows: number[][] = [];
++let on = 0;
++const bar = () => document.querySelector<HTMLElement>('[data-shell-tabbar]');
++const fab = () => [...document.querySelectorAll<HTMLElement>('.fab')].find((e) => e.getBoundingClientRect().width > 0);
++function row(): number[] {
++	const b = bar()?.getBoundingClientRect();
++	const f = fab()?.getBoundingClientRect();
++	const box = document.querySelector('[data-scrolls-page]');
++	const root = document.documentElement;
++	const r = (n: number | undefined) => (n === undefined ? -1 : Math.round(n * 10) / 10);
++	return [
++		Math.round(performance.now()), r(box ? box.scrollTop : scrollY), innerHeight, r(visualViewport!.height), +root.hasAttribute('data-tab-bar-aside'),
++		r(b?.top), r(b?.bottom), b ? r(+getComputedStyle(bar()!).opacity) : -1, r(f?.top), r(f?.bottom), r(f?.left), r(f?.right), r(b?.right),
++		box ? box.scrollHeight - box.clientHeight : root.scrollHeight - innerHeight
++	];
++}
++export function labWatch(): void {
++	rows = [];
++	const mine = ++on;
++	const step = () => {
++		if (mine !== on || rows.length > 1500) return;
++		const now = row();
++		const last = rows[rows.length - 1];
++		if (!last || now.slice(1).some((v, i) => v !== last[i + 1])) rows.push(now);
++		requestAnimationFrame(step);
++	};
++	step();
++}
++export function labSeen(): { rows: number[][]; padding: string; lvh: number; dpr: number; offset: number; path: string } {
++	on++;
++	rows.push(row());
++	const probe = document.createElement('div');
++	probe.style.cssText = 'position:absolute;visibility:hidden;height:100lvh';
++	document.documentElement.append(probe);
++	const lvh = Math.round(probe.getBoundingClientRect().height);
++	probe.remove();
++	return { rows, padding: document.body.style.paddingBlockEnd, lvh, dpr: devicePixelRatio * (visualViewport?.scale ?? 1), offset: visualViewport?.offsetTop ?? 0, path: location.pathname };
++}
+diff --git a/web/compatibility/src/page/seek.ts b/web/compatibility/src/page/seek.ts
+index 1339465..1d72cc3 100644
+--- a/web/compatibility/src/page/seek.ts
++++ b/web/compatibility/src/page/seek.ts
+@@ -5,6 +5,7 @@ import { desktopSite } from './width.ts';
+ import { FIREFOX } from './firefoxPlace.ts';
+ import { COLUMN, DOWN, marked, transitioning } from './marks.ts';
+ import { BAND, middleReached, reachableColumn } from './place.ts';
++import { tabBarComes } from './tabBar.ts';
+ 
+ /** Whether a popover is shown where the browser knows `:popover-open`. */
+ function openPopover(e: Element) {
+@@ -93,7 +94,8 @@ function searched(where: Within | undefined): Document[] {
+ /**
+  * Finds the control a person would press, and marks it. By default the page's own document is searched
+  * first, and a control only a same-origin frame of it holds (a mirrored sign-in page) is found there;
+- * `within` narrows that to the page, or to the frames it selects. Busy while a view transition runs.
++ * `within` narrows that to the page, or to the frames it selects. Busy while a view transition runs, and while the
++ * app's tab bar comes back for a control of its own: aside, it is had back by a scroll up, as a person does.
+  */
+ export function seek(what: { css: string; text?: string; within?: Within }): Sought {
+ 	for (const doc of documents())
+@@ -103,7 +105,7 @@ export function seek(what: { css: string; text?: string; within?: Within }): Sou
+ 			old.removeAttribute(DOWN);
+ 			old.removeAttribute(BAND);
+ 		}
+-	if (transitioning()) return 'busy';
++	if (transitioning() || tabBarComes(what.css)) return 'busy';
+ 	let sought: Sought = 'missing';
+ 	for (const doc of searched(what.within)) {
+ 		sought = seekIn(doc, what);
+diff --git a/web/compatibility/src/page/tabBar.browser.test.ts b/web/compatibility/src/page/tabBar.browser.test.ts
+new file mode 100644
+index 0000000..c9684c3
+--- /dev/null
++++ b/web/compatibility/src/page/tabBar.browser.test.ts
+@@ -0,0 +1,56 @@
++// The app's tab bar aside (tabBar.ts): had back for a press of it and for the audit, and never an end of a page left unseen.
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { sentence } from './findings.ts';
++import { browser, call, inBrowsers, open } from './fixtures/inBrowsers.ts';
++
++/** The bar out of the window, as after a finger's swipe; `back`: it comes as the page is scrolled up. */
++const aside = (back: boolean) =>
++	browser.execute((back) => {
++		const html = document.documentElement;
++		const bar = document.querySelector<HTMLElement>('[data-shell-tabbar]')!;
++		const put = (away: boolean) => {
++			html.toggleAttribute('data-tab-bar-aside', away);
++			bar.style.cssText = away ? 'transform:translateY(100px);opacity:0;pointer-events:none' : '';
++		};
++		scrollTo(0, 40);
++		let last = scrollY;
++		requestAnimationFrame(() => requestAnimationFrame(() => {
++			put(true);
++			addEventListener('scroll', () => {
++				if (back && scrollY < last) put(false);
++				last = scrollY;
++			});
++		}));
++	}, back);
++const isAside = () => browser.waitUntil(async () => (await call('tabBarState')).aside);
++
++inBrowsers(() => {
++	test('a control of the tab bar that is aside is had back by a small scroll up, and then found', async () => {
++		await open('ends');
++		assert.deepEqual(await call('tabBarState'), { has: true, aside: false, inWindow: true });
++		await aside(true);
++		await isAside();
++		assert.deepEqual(await call('tabBarState'), { has: true, aside: true, inWindow: false });
++		const nav = { css: '[data-shell-tabbar] a' };
++		assert.equal(await call('seek', nav), 'busy');
++		await browser.waitUntil(async () => (await call('seek', nav)) === 'found');
++		assert.equal((await call('tabBarState')).aside, false);
++	});
++
++	test('the audit has the bar back first, and sees what it covers of the end', async () => {
++		await open('ends');
++		await browser.execute(() => (document.querySelector('main')!.style.paddingBottom = '0'));
++		await aside(true);
++		await isAside();
++		const found = (await call('audit')).map(sentence);
++		assert.match(found.join(' | '), /The end of the page stays under the tab bar: li "Six"/);
++	});
++
++	test('a bar that does not come back is a fault', async () => {
++		await open('ends');
++		await aside(false);
++		await isAside();
++		await assert.rejects(call('audit'), /the tab bar to come back/);
++	});
++});
+diff --git a/web/compatibility/src/page/tabBar.ts b/web/compatibility/src/page/tabBar.ts
+new file mode 100644
+index 0000000..8eafc6e
+--- /dev/null
++++ b/web/compatibility/src/page/tabBar.ts
+@@ -0,0 +1,44 @@
++// The app's tab bar on phones, which goes aside while a page is read on and comes back as it is scrolled up
++// (consumer's lib/shell/barHides.ts). What a check or a press needs of it: to have it back, as a person does.
++import { scrollWindow, shown, still, styleOf, until } from './dom.ts';
++
++const BAR = '[data-shell-tabbar]';
++
++const isAside = () => document.documentElement.hasAttribute('data-tab-bar-aside');
++
++/** The bar, there or aside. */
++export const tabBar = () =>
++	[...document.querySelectorAll<HTMLElement>(BAR)].find((e) => shown(e) || (isAside() && styleOf(e).display !== 'none'));
++
++/** Where it starts in the window, aside too: as it will stand over the page's end. */
++export const tabBarTop = (bar: HTMLElement) => (isAside() ? bar.offsetTop : bar.getBoundingClientRect().top);
++
++/** A person's small scroll up: of the page, or of the box that scrolls in its place (the calendar's hours). */
++function scrollUp() {
++	scrollWindow({ top: Math.max(0, scrollY - 24) });
++	for (const box of document.querySelectorAll('[data-scrolls-page]')) box.scrollTop -= 24;
++}
++
++/** Scrolls a little up where the bar is aside, and waits for it to be back and at rest; one that stays away is a fault. */
++export async function tabBarBack(): Promise<void> {
++	if (!isAside()) return;
++	scrollUp();
++	await until(() => !isAside(), 'the tab bar to come back as the page is scrolled up', 3000);
++	await still();
++}
++
++/** Whether a control sought is in the bar and the bar on its way there: a scroll up has it come. */
++export function tabBarComes(css: string): boolean {
++	const bar = document.querySelector(BAR);
++	if (!bar || ![...document.querySelectorAll(css)].some((e) => bar.contains(e))) return false;
++	if (isAside()) scrollUp();
++	else if (!bar.getAnimations?.().some((a) => a.playState === 'running')) return false;
++	return true;
++}
++
++/** Whether the page has the bar, whether it is aside, and whether any of it is still in the window then. */
++export function tabBarState(): { has: boolean; aside: boolean; inWindow: boolean } {
++	const bar = tabBar();
++	const at = bar?.getBoundingClientRect();
++	return { has: !!bar, aside: isAside(), inWindow: !!at && at.top < innerHeight && at.bottom > 0 };
++}
+diff --git a/web/compatibility/src/suite/areas/bars.ts b/web/compatibility/src/suite/areas/bars.ts
+index ddc4bf2..d421356 100644
+--- a/web/compatibility/src/suite/areas/bars.ts
++++ b/web/compatibility/src/suite/areas/bars.ts
+@@ -1,10 +1,11 @@
+ // The browser's own bars: as the page is swiped up and down they fold and come back, and in each of the
+-// three states (as it opened, swiped up, swiped down) the app's tab bar is pressable, measured and
+-// pictured, the picture showing the page drawn (drawn.ts); then a tab leads where it says. And every
+-// position the browser lets its address or tab bar take on this screen (config/schema.ts's
+-// barPositions: Chrome and Firefox on phone-sized Android screens; Safari's tab bar on iPhone and
+-// iPad; Firefox's toolbar on iOS) gets the dialog used in it, the configuration's own position put
+-// back when the scenario ends. And on one phone the page's end with a bar that stays: Firefox started again.
++// three states (as it opened, swiped up, swiped down) the page is measured and pictured, the picture showing it
++// drawn (drawn.ts), and the app's tab bar is pressable, or aside where the page was swiped up (it then leaves its
++// place to the page); then a tab leads where it says. And every position the browser lets its address or tab bar
++// take on this screen (config/schema.ts's barPositions: Chrome and Firefox on phone-sized Android screens; Safari's
++// tab bar on iPhone and iPad; Firefox's toolbar on iOS) gets the dialog used in it, the configuration's own
++// position put back when the scenario ends. And on one phone the page's end with a bar that stays: Firefox started
++// again.
+ import { mkdir, writeFile } from 'node:fs/promises';
+ import { join } from 'node:path';
+ import { whole } from '../../config/parts.ts';
+@@ -35,7 +36,7 @@ async function swipe(d: Device, direction: 'up' | 'down') {
+  * reach, 320 px wide the setup's last service. Everywhere else the suite has Firefox's bar fold again first
+  * (devices/android/browserUi.ts `throughSettings`).
+  */
+-const SECOND_START = ['android-28-phone-firefox-1', 'android-30-phone-firefox-1'];
++const SECOND_START = ['android-28-phone-firefox-1', 'android-30-phone-firefox-1', 'android-33-phone-firefox-1', 'android-37.0-phone-firefox-1', 'android-36-foldable-firefox-1'];
+ 
+ /** The newest Firefox seen to keep its bar after a second start (CI runs 53167688141, 53172874858, 53177990891 and 53248775488). */
+ const KEEPS_ITS_BAR = 162;
+@@ -63,6 +64,148 @@ async function toItsEnd(d: Device) {
  }
  
-+/** Whether the middle of a control is in the part of the page the screen shows, as the page has it. */
-+export const middleInSight = (rect: Rect, { visual: v }: Viewport) => {
-+	const [x, y] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
-+	return x > v.offsetLeft && x < v.offsetLeft + v.width && y > v.offsetTop && y < v.offsetTop + v.height;
-+};
+ area((c) => {
 +
- /** Whether the page view moved or changed size between two looks: its visual viewport's place or height. */
- export function viewMoved(a: Viewport, b: Viewport) {
- 	return (
++	const labOf = async (d: Device, results: string) => {
++		const first = await d.screenshot('screen');
++		const [W, H] = [first.readUInt32BE(16), first.readUInt32BE(20)];
++		const x = Math.round(W * 0.45);
++		const counts = { steps: 0, flags: 0 };
++		const nap = (ms: number) => new Promise((done) => setTimeout(done, ms));
++		const save = async (name: string) => writeFile(join(results, `lab-${name.replaceAll(/[^a-z0-9]+/gi, '-')}.png`), await d.screenshot('screen'));
++		/** One finger's way, in parts of the screen's height, and what was seen of it. */
++		const go = async (name: string, from: number, to: number, ms: number, keep = false) => {
++			await d.call('labWatch', []);
++			await d.swipe({ x, y: Math.round(H * from) }, { x, y: Math.round(H * to) }, ms);
++			await nap(1600);
++			return look(name, from > to ? 'down' : 'up', keep);
++		};
++		const look = async (name: string, way: 'down' | 'up' | 'rest', keep = false) => {
++			const seen = await d.call('labSeen', [], { again: true });
++			const rows = seen.rows;
++			const a = rows[0]!;
++			const z = rows[rows.length - 1]!;
++			counts.steps++;
++			const at = (i: number) => rows.filter((v, n) => n && v[i] !== rows[n - 1]![i]).map((v) => v[0]! - a[0]!);
++			const span = (i: number) => { const t = at(i); return t.length ? `${t[0]}-${t[t.length - 1]}ms(${t.length})` : 'still'; };
++			const flags: string[] = [];
++			const turns = at(4).length;
++			if (turns > 1) flags.push(`TURNS ${turns} at ${at(4).join(',')}`);
++			const win = z[2]!;
++			const [top, bottom, seenBy] = [z[5]!, z[6]!, z[7]!];
++			const there = !z[4];
++			if (there && (seenBy < 1 || bottom > win + 1)) flags.push(`MID there, yet ${top}..${bottom} of ${win}, opacity ${seenBy}`);
++			if (!there && (seenBy > 0 || top < win)) flags.push(`MID aside, yet ${top}..${bottom} of ${win}, opacity ${seenBy}`);
++			const left = Math.round(z[13]! - z[1]!);
++			if ((z[1]! <= 0 || left <= 96) && !there) flags.push(`AWAY at y ${z[1]}, ${left} left`);
++			if (way === 'up' && !there && a[1]! - z[1]! >= 10) flags.push('AWAY after a scroll up');
++			if (way === 'down' && there && z[1]! - a[1]! >= 24 && left > 200) flags.push('STAYS after a scroll down');
++			if (z[8]! >= 0 && (z[9]! > win + 1)) flags.push(`BUTTON out of the window ${z[8]}..${z[9]} of ${win}`);
++			const crossed = rows.filter((v) => v[8]! >= 0 && v[7]! > 0.6 && v[9]! > v[5]! + 2 && v[10]! < v[12]! && v[8]! < v[6]!);
++			if (crossed.length) { const c = crossed.reduce((m, v) => (v[9]! - v[5]! > m[9]! - m[5]! ? v : m)); flags.push(`CROSS ${crossed.length} frames, at most ${Math.round(c[9]! - c[5]!)} px, opacity ${c[7]}, ${c[0]! - a[0]!}ms`); }
++			const gaps = rows.slice(1).map((v, n) => v[0]! - rows[n]![0]!);
++			console.log(`LAB ${name}: y ${a[1]} to ${z[1]} (${left} left), bar ${there ? 'there' : 'aside'} ${top} of ${win} turned ${span(4)} moved ${span(5)}, button ${z[8]}..${z[9]} moved ${span(8)}, window ${a[2]} to ${win} of ${seen.lvh} ${span(2)}, visible ${span(3)}, room ${seen.padding || 'none'}, frames ${rows.length}, longest gap ${Math.max(0, ...gaps)}${flags.length ? '  !! ' + flags.join('; ') : ''}`);
++			if (flags.length) { counts.flags++; console.log(`LAB ${name} rows ${JSON.stringify(rows.filter((_, n) => n % Math.ceil(rows.length / 12) === 0).map((v) => [v[0]! - a[0]!, v[1], v[2], v[4], v[5], v[7], v[8]]))}`.slice(0, 410)); }
++			if (flags.length || keep) await save(name);
++			return { seen, z, left, there };
++		};
++		/** A finger on the round button where the page has it now. */
++		const onButton = async () => {
++			const { seen, z } = await look('button before', 'rest', true);
++			const bars = await d.bars!.measure();
++			const at = { x: Math.round(((z[10]! + z[11]!) / 2) * seen.dpr), y: Math.round(bars.top + ((z[8]! + z[9]!) / 2 - seen.offset) * seen.dpr) };
++			return { at, z, seen };
++		};
++		const toEnd = async (name: string) => {
++			let last = -1;
++			for (let i = 1, same = 0; i <= 16 && same < 4; i++) {
++				const { z } = await go(`${name} ${i}`, 0.68, 0.3, 380);
++				same = z[1] === last ? same + 1 : 0;
++				last = z[1]!;
++			}
++			await save(`${name}-end`);
++			const end = await d.call('endAsLeft', []);
++			console.log(`LAB ${name} ends: ${JSON.stringify(end)}`);
++		};
++		return { go, look, onButton, toEnd, save, nap, counts, H, x };
++	};
++	const rounds = async (c: { device: Device; results: string; site: Parameters<typeof visit>[1] }, tag: string, n: number) => {
++		const d = c.device;
++		const lab = await labOf(d, c.results);
++		const part = async (name: string, run: () => Promise<unknown>) => {
++			try { await run(); } catch (error) { console.log(`LAB ${tag} ${name} FAILED ${String(error).slice(0, 300)}`); await lab.save(`${tag}-${name}-failed`).catch(() => {}); }
++		};
++		await part('list', async () => {
++			await visit(d, c.site, 'elearning');
++			await settled(d);
++			await lab.look(`${tag} opened`, 'rest', true);
++			const ways: [string, number, number, number][] = [
++				['down', 0.68, 0.3, 380], ['up', 0.3, 0.68, 380], ['down quick', 0.62, 0.38, 90], ['up quick', 0.38, 0.62, 90], ['down slow', 0.68, 0.38, 1300], ['up slow', 0.38, 0.6, 1300],
++				['down a little', 0.6, 0.52, 400], ['down a little more', 0.6, 0.52, 400], ['up a little', 0.5, 0.55, 400], ['down long', 0.75, 0.2, 500]
++			];
++			for (let i = 0; i < n; i++) { const [name, a, b, ms] = ways[i % ways.length]!; await lab.go(`${tag} ${i + 1} ${name}`, a, b, ms, i < 2); }
++			// Turned round before the first movement is over.
++			for (let i = 1; i <= 3; i++) {
++				await d.call('labWatch', []);
++				await d.swipe({ x: lab.x, y: Math.round(lab.H * 0.6) }, { x: lab.x, y: Math.round(lab.H * 0.45) }, 200);
++				await d.swipe({ x: lab.x, y: Math.round(lab.H * 0.45) }, { x: lab.x, y: Math.round(lab.H * 0.6) }, 200);
++				await lab.nap(1500);
++				await lab.look(`${tag} turned round ${i}`, 'rest');
++			}
++		});
++		await part('end', () => lab.toEnd(`${tag} end`));
++		await part('back from the end', () => lab.go(`${tag} back from the end`, 0.35, 0.6, 380));
++		await part('short', async () => {
++			await visit(d, c.site, 'settings/security');
++			await lab.toEnd(`${tag} short`);
++		});
++		await part('button', async () => {
++			for (const quick of [false, true]) {
++				await visit(d, c.site, 'elearning');
++				await settled(d);
++				await lab.go(`${tag} before the button`, 0.6, 0.42, 380);
++				const { at, z } = await lab.onButton();
++				if (quick) { await d.swipe({ x: lab.x, y: Math.round(lab.H * 0.45) }, { x: lab.x, y: Math.round(lab.H * 0.5) }, 150); await d.swipe({ x: lab.x, y: Math.round(lab.H * 0.5) }, { x: lab.x, y: Math.round(lab.H * 0.42) }, 200); }
++				await d.swipe(at, at, 70);
++				await lab.nap(1800);
++				const { path: now } = await d.call('labSeen', [], { again: true });
++				console.log(`LAB ${tag} the button${quick ? ' while it may move' : ''}, aside ${z[4]}, pressed at ${at.x},${at.y}: ${now.endsWith('/catalog') ? 'opened' : '!! NOT OPENED'} ${now}`);
++				if (!now.endsWith('/catalog')) await lab.save(`${tag}-button-not-opened`);
++			}
++		});
++		await part('keyboard', async () => {
++			if (!d.keyboard) return console.log('LAB no keyboard');
++			await visit(d, c.site, 'elearning/catalog?q=Reti');
++			await settled(d);
++			await lab.go(`${tag} catalogue down`, 0.68, 0.45, 380);
++			await lab.go(`${tag} catalogue up`, 0.4, 0.7, 380);
++			const field = 'main input:not([type="checkbox"]):not([type="radio"])';
++			const { keyboardUp } = await import('../press.ts');
++			await keyboardUp(d, field);
++			await lab.nap(1000);
++			await lab.look(`${tag} keyboard up`, 'rest', true);
++			await d.keyboard.hide();
++			await lab.nap(1500);
++			await lab.look(`${tag} keyboard gone`, 'rest', true);
++			await lab.go(`${tag} down after the keyboard`, 0.68, 0.45, 380, true);
++			await lab.go(`${tag} up after the keyboard`, 0.45, 0.68, 380, true);
++		});
++		await part('week', async () => {
++			await visit(d, c.site, 'calendar?view=week');
++			await settled(d);
++			for (const [i, [name, a, b]] of ([['down', 0.68, 0.45], ['down', 0.68, 0.45], ['up', 0.45, 0.68], ['down', 0.68, 0.3], ['down', 0.68, 0.3], ['down', 0.68, 0.3]] as const).entries()) await lab.go(`${tag} week ${i + 1} ${name}`, a, b, 380, i < 3);
++		});
++		console.log(`LAB ${tag}: ${lab.counts.steps} looks, ${lab.counts.flags} with a flag`);
++	};
++	scenario('lab the tab bar aside', async (_t, c) => {
++		if (c.device.orientation) await c.device.orientation.set('portrait');
++		await rounds(c, 'first', 20);
++	}, { timeout: 40 * 60_000 });
++	if (c.target.browser === 'firefox')
++		scenario('lab the tab bar aside after a second start', async (_t, c) => {
++			await c.device.reopen(c.site.url('demo', '__ci/blank'));
++			await rounds(c, 'second', 10);
++		}, { last: () => true, timeout: 40 * 60_000 });
++
+ 	scenario('the bars fold and come back', async (t, c) => {
+ 		const d = c.device;
+ 		const measure = d.bars.measure.bind(d.bars);
+@@ -79,9 +222,13 @@ area((c) => {
+ 			await settled(d);
+ 			// Pulling a short page down can make the browser load it again.
+ 			await until(() => d.call('pending', [], { again: true }), (s) => s === true, 'the page', 30_000);
+-			const shown = await inspect(d, tabs ? nav : undefined);
++			// Read on, the app's own bar goes aside and leaves its place to the page, whole; back up, it is there again.
++			const bar = await d.call('tabBarState', []);
++			if (bar.aside && state !== 'up') throw Error(`${state}: the tab bar is aside`);
++			if (bar.aside && bar.inWindow) throw Error(`${state}: the tab bar is aside, and a part of it still over the page`);
++			const shown = await inspect(d, tabs && !bar.aside ? nav : undefined);
+ 			const bars = await d.bars.measure();
+-			states.push(`${state}: page ${Math.round(shown.height)}px high at ${Math.round(shown.top)}, bars ${bars.top}/${bars.bottom}px`);
++			states.push(`${state}: page ${Math.round(shown.height)}px high at ${Math.round(shown.top)}, bars ${bars.top}/${bars.bottom}px${bar.aside ? ', the tab bar aside' : ''}`);
+ 			const file = join(folder, `${state}.png`);
+ 			const { png, note } = await drawnPicture(`the bars ${state}`, () => screenLook(d, measure), (blank) => writeFile(file, blank), false);
+ 			if (note) t.diagnostic(note);
+diff --git a/web/packages/styles/src/tokens.css b/web/packages/styles/src/tokens.css
+index 5a83aca..9d01216 100644
+--- a/web/packages/styles/src/tokens.css
++++ b/web/packages/styles/src/tokens.css
+@@ -365,6 +365,13 @@
+ 		--navigation-pane-padding: var(--sp-3);
+ 		--topbar-h: 56px;
+ 		--tabbar-h: 64px;
++		/*
++		 * How far down goes what stands over the phone's tab bar while that is aside (AppShell
++		 * `data-tab-bar-aside`), and how long all of it takes: together, going a little quicker than coming back.
++		 */
++		--tabbar-freed: calc(var(--tabbar-h) + max(10px, var(--safe-bottom)) - var(--safe-bottom));
++		--tabbar-goes: 240ms;
++		--tabbar-comes: var(--dur-slow);
+ 		--rail-w: 80px;
+ 		--sidebar-w: 256px;
+ 		--safe-top: env(safe-area-inset-top, 0px);
