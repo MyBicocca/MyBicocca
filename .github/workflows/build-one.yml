@@ -1,0 +1,39 @@
+name: One app build
+# Builds the app of this commit, for checks elsewhere: the demo, the demo for the suite, and production.
+# Experiment branch only.
+on:
+  push:
+    branches: [ci/ios-inspector-experiment]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - run: |
+          npm run build:consumer:demo
+          mv apps/consumer/build-demo apps/consumer/build-demo-plain
+          VITE_DEMO_STREAM=/__ci/stream npm run build:consumer:demo
+          mv apps/consumer/build-demo apps/consumer/build-demo-ci
+          mv apps/consumer/build-demo-plain apps/consumer/build-demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: builds
+          path: |
+            web/apps/consumer/build
+            web/apps/consumer/build-demo
+            web/apps/consumer/build-demo-ci
+          include-hidden-files: true
+          retention-days: 1
