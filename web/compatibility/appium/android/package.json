@@ -1,7 +1,0 @@
-{
-	"name": "mybicocca-appium-android",
-	"private": true,
-	"dependencies": {
-		"appium-uiautomator2-driver": "10.8.7"
-	}
-}

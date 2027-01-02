@@ -1,0 +1,280 @@
+Date: Sat, 2 Jan 2027 18:29:38 +0100
+Subject: [PATCH 2/2] Compatibility: the suite has the tab bar back with a
+ small scroll up, as a person does
+
+On phones the app's tab bar now goes aside while a page is scrolled down. After a finger's swipe the
+suite would find no tab to press, and the audit no bar to hold the page's end against.
+
+A control sought in the bar is had back by a scroll of 24 px up, and is "busy" until the bar is at
+rest. The audit of a page has the bar back before it looks, so all it checks is checked with the bar
+over the page; a bar that does not come back is a fault. The end of the page is held against the place
+the bar has at rest, also while it is on its way.
+
+"The bars fold and come back" swipes with a real finger, and looks at both states: read on, the page is
+measured with the bar out of the window, all of it; scrolled back, the bar must be there and
+pressable, as before.
+---
+ web/compatibility/src/page/audit.ts           |  3 +
+ web/compatibility/src/page/ending.ts          |  6 +-
+ web/compatibility/src/page/index.ts           |  2 +
+ web/compatibility/src/page/seek.ts            |  6 +-
+ .../src/page/tabBar.browser.test.ts           | 56 +++++++++++++++++++
+ web/compatibility/src/page/tabBar.ts          | 44 +++++++++++++++
+ web/compatibility/src/suite/areas/bars.ts     | 21 ++++---
+ 7 files changed, 126 insertions(+), 12 deletions(-)
+ create mode 100644 web/compatibility/src/page/tabBar.browser.test.ts
+ create mode 100644 web/compatibility/src/page/tabBar.ts
+
+diff --git a/web/compatibility/src/page/audit.ts b/web/compatibility/src/page/audit.ts
+index 7832058c9..5da59394f 100644
+--- a/web/compatibility/src/page/audit.ts
++++ b/web/compatibility/src/page/audit.ts
+@@ -13,6 +13,7 @@ import { sideways, widerThanShown } from './width.ts';
+ import { look, sticks, stillClear } from './reach.ts';
+ import { barUnderWindow, endOutOfReach } from './ending.ts';
+ import { adrift, headingsCovered, same } from './fixed.ts';
++import { tabBarBack } from './tabBar.ts';
+ 
+ /** The box `e` scrolls in or, `position: sticky`, sticks to; none where that is the window. */
+ function scroller(e: Element): Element | null {
+@@ -200,6 +201,8 @@ export async function audit(scope?: string | null, bareBox = false): Promise<Aud
+ 	const root = scope ? document.querySelector(scope) : (topLayer()?.element ?? document.body);
+ 	if (!root) return [{ rule: 'missing', scope: String(scope) }];
+ 	couldNotRead();
++	// After a finger's swipe the tab bar is aside: every check is of the page with it over the page.
++	if (root === document.body) await tabBarBack();
+ 	problems.push(
+ 		...collect('the width of the page', () => [sideways()]),
+ 		...collect('the width of the screen', widerThanShown),
+diff --git a/web/compatibility/src/page/ending.ts b/web/compatibility/src/page/ending.ts
+index bc417ce16..35c3b9828 100644
+--- a/web/compatibility/src/page/ending.ts
++++ b/web/compatibility/src/page/ending.ts
+@@ -2,6 +2,7 @@
+ import { collect, describe, frames, ownText, pause, scrollWindow, shown, styleOf } from './dom.ts';
+ import type { AuditFinding } from './findings.ts';
+ import { fixedPart, uncut } from './fixed.ts';
++import { tabBar, tabBarTop } from './tabBar.ts';
+ 
+ /** Where the part of an element that its boxes let show ends: a list that scrolls in a box ends with it. */
+ function shownEnd(e: Element, main: Element) {
+@@ -77,7 +78,8 @@ function lastOf(texts: Element[]): Element | undefined {
+ export function* endOutOfReach(): Generator<AuditFinding> {
+ 	const html = document.documentElement;
+ 	scrollWindow({ top: html.scrollHeight });
+-	const bar = [...document.querySelectorAll('[data-shell-tabbar]')].find(shown);
++	// Aside or there: at the page's end it is there, and must cover none of it.
++	const bar = tabBar();
+ 	const main = document.querySelector('main');
+ 	if (!main) return;
+ 	const texts = textsOf(main).filter((e) => !inBar(e, main));
+@@ -87,7 +89,7 @@ export function* endOutOfReach(): Generator<AuditFinding> {
+ 	// cuts a little of its letters' box as well, and a text for screen readers is 1 px wide.
+ 	const hidden = (): 'under the tab bar' | 'cut off' | undefined => {
+ 		const r = last!.getBoundingClientRect();
+-		if (r.bottom > bar!.getBoundingClientRect().top + 1) return 'under the tab bar';
++		if (r.bottom > tabBarTop(bar!) + 1) return 'under the tab bar';
+ 		const left = uncut(r, last!.parentElement!, main);
+ 		return left.width > 1 && left.height < 0.6 * Math.min(r.height, 16) ? 'cut off' : undefined;
+ 	};
+diff --git a/web/compatibility/src/page/index.ts b/web/compatibility/src/page/index.ts
+index df7757915..a87fd2975 100644
+--- a/web/compatibility/src/page/index.ts
++++ b/web/compatibility/src/page/index.ts
+@@ -43,6 +43,7 @@ import { closeSheet, closer, depth, dialogPlaces, layer, lowerSheet, lowest, ope
+ import { iconSize, lineWidths, rootSize, smallTexts, textSize } from './textSize.ts';
+ import { screenful, textSpacing } from './spacing.ts';
+ import { sweep } from './sweep.ts';
++import { tabBarState } from './tabBar.ts';
+ import { translate } from './translate.ts';
+ import { contentTexts, mainHeading, mainTexts, plainTexts } from './words.ts';
+ 
+@@ -64,6 +65,7 @@ export const api = {
+ 	onePlace,
+ 	onePlaceStill,
+ 	endAsLeft,
++	tabBarState,
+ 	inReach,
+ 	panFrom,
+ 	url,
+diff --git a/web/compatibility/src/page/seek.ts b/web/compatibility/src/page/seek.ts
+index 133946532..1d72cc311 100644
+--- a/web/compatibility/src/page/seek.ts
++++ b/web/compatibility/src/page/seek.ts
+@@ -5,6 +5,7 @@ import { desktopSite } from './width.ts';
+ import { FIREFOX } from './firefoxPlace.ts';
+ import { COLUMN, DOWN, marked, transitioning } from './marks.ts';
+ import { BAND, middleReached, reachableColumn } from './place.ts';
++import { tabBarComes } from './tabBar.ts';
+ 
+ /** Whether a popover is shown where the browser knows `:popover-open`. */
+ function openPopover(e: Element) {
+@@ -93,7 +94,8 @@ function searched(where: Within | undefined): Document[] {
+ /**
+  * Finds the control a person would press, and marks it. By default the page's own document is searched
+  * first, and a control only a same-origin frame of it holds (a mirrored sign-in page) is found there;
+- * `within` narrows that to the page, or to the frames it selects. Busy while a view transition runs.
++ * `within` narrows that to the page, or to the frames it selects. Busy while a view transition runs, and while the
++ * app's tab bar comes back for a control of its own: aside, it is had back by a scroll up, as a person does.
+  */
+ export function seek(what: { css: string; text?: string; within?: Within }): Sought {
+ 	for (const doc of documents())
+@@ -103,7 +105,7 @@ export function seek(what: { css: string; text?: string; within?: Within }): Sou
+ 			old.removeAttribute(DOWN);
+ 			old.removeAttribute(BAND);
+ 		}
+-	if (transitioning()) return 'busy';
++	if (transitioning() || tabBarComes(what.css)) return 'busy';
+ 	let sought: Sought = 'missing';
+ 	for (const doc of searched(what.within)) {
+ 		sought = seekIn(doc, what);
+diff --git a/web/compatibility/src/page/tabBar.browser.test.ts b/web/compatibility/src/page/tabBar.browser.test.ts
+new file mode 100644
+index 000000000..c9684c37d
+--- /dev/null
++++ b/web/compatibility/src/page/tabBar.browser.test.ts
+@@ -0,0 +1,56 @@
++// The app's tab bar aside (tabBar.ts): had back for a press of it and for the audit, and never an end of a page left unseen.
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { sentence } from './findings.ts';
++import { browser, call, inBrowsers, open } from './fixtures/inBrowsers.ts';
++
++/** The bar out of the window, as after a finger's swipe; `back`: it comes as the page is scrolled up. */
++const aside = (back: boolean) =>
++	browser.execute((back) => {
++		const html = document.documentElement;
++		const bar = document.querySelector<HTMLElement>('[data-shell-tabbar]')!;
++		const put = (away: boolean) => {
++			html.toggleAttribute('data-tab-bar-aside', away);
++			bar.style.cssText = away ? 'transform:translateY(100px);opacity:0;pointer-events:none' : '';
++		};
++		scrollTo(0, 40);
++		let last = scrollY;
++		requestAnimationFrame(() => requestAnimationFrame(() => {
++			put(true);
++			addEventListener('scroll', () => {
++				if (back && scrollY < last) put(false);
++				last = scrollY;
++			});
++		}));
++	}, back);
++const isAside = () => browser.waitUntil(async () => (await call('tabBarState')).aside);
++
++inBrowsers(() => {
++	test('a control of the tab bar that is aside is had back by a small scroll up, and then found', async () => {
++		await open('ends');
++		assert.deepEqual(await call('tabBarState'), { has: true, aside: false, inWindow: true });
++		await aside(true);
++		await isAside();
++		assert.deepEqual(await call('tabBarState'), { has: true, aside: true, inWindow: false });
++		const nav = { css: '[data-shell-tabbar] a' };
++		assert.equal(await call('seek', nav), 'busy');
++		await browser.waitUntil(async () => (await call('seek', nav)) === 'found');
++		assert.equal((await call('tabBarState')).aside, false);
++	});
++
++	test('the audit has the bar back first, and sees what it covers of the end', async () => {
++		await open('ends');
++		await browser.execute(() => (document.querySelector('main')!.style.paddingBottom = '0'));
++		await aside(true);
++		await isAside();
++		const found = (await call('audit')).map(sentence);
++		assert.match(found.join(' | '), /The end of the page stays under the tab bar: li "Six"/);
++	});
++
++	test('a bar that does not come back is a fault', async () => {
++		await open('ends');
++		await aside(false);
++		await isAside();
++		await assert.rejects(call('audit'), /the tab bar to come back/);
++	});
++});
+diff --git a/web/compatibility/src/page/tabBar.ts b/web/compatibility/src/page/tabBar.ts
+new file mode 100644
+index 000000000..8eafc6ec9
+--- /dev/null
++++ b/web/compatibility/src/page/tabBar.ts
+@@ -0,0 +1,44 @@
++// The app's tab bar on phones, which goes aside while a page is read on and comes back as it is scrolled up
++// (consumer's lib/shell/barHides.ts). What a check or a press needs of it: to have it back, as a person does.
++import { scrollWindow, shown, still, styleOf, until } from './dom.ts';
++
++const BAR = '[data-shell-tabbar]';
++
++const isAside = () => document.documentElement.hasAttribute('data-tab-bar-aside');
++
++/** The bar, there or aside. */
++export const tabBar = () =>
++	[...document.querySelectorAll<HTMLElement>(BAR)].find((e) => shown(e) || (isAside() && styleOf(e).display !== 'none'));
++
++/** Where it starts in the window, aside too: as it will stand over the page's end. */
++export const tabBarTop = (bar: HTMLElement) => (isAside() ? bar.offsetTop : bar.getBoundingClientRect().top);
++
++/** A person's small scroll up: of the page, or of the box that scrolls in its place (the calendar's hours). */
++function scrollUp() {
++	scrollWindow({ top: Math.max(0, scrollY - 24) });
++	for (const box of document.querySelectorAll('[data-scrolls-page]')) box.scrollTop -= 24;
++}
++
++/** Scrolls a little up where the bar is aside, and waits for it to be back and at rest; one that stays away is a fault. */
++export async function tabBarBack(): Promise<void> {
++	if (!isAside()) return;
++	scrollUp();
++	await until(() => !isAside(), 'the tab bar to come back as the page is scrolled up', 3000);
++	await still();
++}
++
++/** Whether a control sought is in the bar and the bar on its way there: a scroll up has it come. */
++export function tabBarComes(css: string): boolean {
++	const bar = document.querySelector(BAR);
++	if (!bar || ![...document.querySelectorAll(css)].some((e) => bar.contains(e))) return false;
++	if (isAside()) scrollUp();
++	else if (!bar.getAnimations?.().some((a) => a.playState === 'running')) return false;
++	return true;
++}
++
++/** Whether the page has the bar, whether it is aside, and whether any of it is still in the window then. */
++export function tabBarState(): { has: boolean; aside: boolean; inWindow: boolean } {
++	const bar = tabBar();
++	const at = bar?.getBoundingClientRect();
++	return { has: !!bar, aside: isAside(), inWindow: !!at && at.top < innerHeight && at.bottom > 0 };
++}
+diff --git a/web/compatibility/src/suite/areas/bars.ts b/web/compatibility/src/suite/areas/bars.ts
+index ddc4bf2c0..bd9a165a2 100644
+--- a/web/compatibility/src/suite/areas/bars.ts
++++ b/web/compatibility/src/suite/areas/bars.ts
+@@ -1,10 +1,11 @@
+ // The browser's own bars: as the page is swiped up and down they fold and come back, and in each of the
+-// three states (as it opened, swiped up, swiped down) the app's tab bar is pressable, measured and
+-// pictured, the picture showing the page drawn (drawn.ts); then a tab leads where it says. And every
+-// position the browser lets its address or tab bar take on this screen (config/schema.ts's
+-// barPositions: Chrome and Firefox on phone-sized Android screens; Safari's tab bar on iPhone and
+-// iPad; Firefox's toolbar on iOS) gets the dialog used in it, the configuration's own position put
+-// back when the scenario ends. And on one phone the page's end with a bar that stays: Firefox started again.
++// three states (as it opened, swiped up, swiped down) the page is measured and pictured, the picture showing it
++// drawn (drawn.ts), and the app's tab bar is pressable, or aside where the page was swiped up (it then leaves its
++// place to the page); then a tab leads where it says. And every position the browser lets its address or tab bar
++// take on this screen (config/schema.ts's barPositions: Chrome and Firefox on phone-sized Android screens; Safari's
++// tab bar on iPhone and iPad; Firefox's toolbar on iOS) gets the dialog used in it, the configuration's own
++// position put back when the scenario ends. And on one phone the page's end with a bar that stays: Firefox started
++// again.
+ import { mkdir, writeFile } from 'node:fs/promises';
+ import { join } from 'node:path';
+ import { whole } from '../../config/parts.ts';
+@@ -79,9 +80,13 @@ area((c) => {
+ 			await settled(d);
+ 			// Pulling a short page down can make the browser load it again.
+ 			await until(() => d.call('pending', [], { again: true }), (s) => s === true, 'the page', 30_000);
+-			const shown = await inspect(d, tabs ? nav : undefined);
++			// Read on, the app's own bar goes aside and leaves its place to the page, whole; back up, it is there again.
++			const bar = await d.call('tabBarState', []);
++			if (bar.aside && state !== 'up') throw Error(`${state}: the tab bar is aside`);
++			if (bar.aside && bar.inWindow) throw Error(`${state}: the tab bar is aside, and a part of it still over the page`);
++			const shown = await inspect(d, tabs && !bar.aside ? nav : undefined);
+ 			const bars = await d.bars.measure();
+-			states.push(`${state}: page ${Math.round(shown.height)}px high at ${Math.round(shown.top)}, bars ${bars.top}/${bars.bottom}px`);
++			states.push(`${state}: page ${Math.round(shown.height)}px high at ${Math.round(shown.top)}, bars ${bars.top}/${bars.bottom}px${bar.aside ? ', the tab bar aside' : ''}`);
+ 			const file = join(folder, `${state}.png`);
+ 			const { png, note } = await drawnPicture(`the bars ${state}`, () => screenLook(d, measure), (blank) => writeFile(file, blank), false);
+ 			if (note) t.diagnostic(note);

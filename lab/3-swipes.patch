@@ -1,0 +1,176 @@
+diff --git a/web/compatibility/src/page/index.ts b/web/compatibility/src/page/index.ts
+index a87fd2975..6d596c8c5 100644
+--- a/web/compatibility/src/page/index.ts
++++ b/web/compatibility/src/page/index.ts
+@@ -43,6 +43,7 @@ import { closeSheet, closer, depth, dialogPlaces, layer, lowerSheet, lowest, ope
+ import { iconSize, lineWidths, rootSize, smallTexts, textSize } from './textSize.ts';
+ import { screenful, textSpacing } from './spacing.ts';
+ import { sweep } from './sweep.ts';
++import { labTaken, labWatch } from './labWatch.ts';
+ import { tabBarState } from './tabBar.ts';
+ import { translate } from './translate.ts';
+ import { contentTexts, mainHeading, mainTexts, plainTexts } from './words.ts';
+@@ -65,6 +66,8 @@ export const api = {
+ 	onePlace,
+ 	onePlaceStill,
+ 	endAsLeft,
++	labTaken,
++	labWatch,
+ 	tabBarState,
+ 	inReach,
+ 	panFrom,
+diff --git a/web/compatibility/src/page/labWatch.ts b/web/compatibility/src/page/labWatch.ts
+new file mode 100644
+index 000000000..9e87cfecd
+--- /dev/null
++++ b/web/compatibility/src/page/labWatch.ts
+@@ -0,0 +1,48 @@
++// The trial of the tab bar that goes aside: where it, the round button and the browser's window stand, frame by frame.
++import { styleOf } from './dom.ts';
++
++type Row = [t: number, y: number, end: number, inner: number, seen: number, seenTop: number, bar: number, barSeen: number, aside: number, fab: number, fabEnd: number];
++let rows: Row[] = [];
++let on = false;
++const r = (n: number) => Math.round(n * 10) / 10;
++const bar = () => document.querySelector<HTMLElement>('[data-shell-tabbar]');
++const fab = () => [...document.querySelectorAll<HTMLElement>('.fab')].find((e) => e.getBoundingClientRect().height > 0);
++
++function scrolled() {
++	const boxes = [...document.querySelectorAll<HTMLElement>('[data-scrolls-page]')].filter((e) => e.scrollHeight > e.clientHeight + 4);
++	const box = boxes[0];
++	return box ? { y: box.scrollTop, end: box.scrollHeight - box.clientHeight } : { y: scrollY, end: document.documentElement.scrollHeight - innerHeight };
++}
++
++function look(): Row {
++	const b = bar();
++	const f = fab()?.getBoundingClientRect();
++	const { y, end } = scrolled();
++	return [r(performance.now()), r(y), r(end), innerHeight, r(visualViewport?.height ?? 0), r(visualViewport?.offsetTop ?? 0), r(b?.getBoundingClientRect().top ?? -1), b ? r(Number(styleOf(b).opacity)) : -1, document.documentElement.hasAttribute('data-tab-bar-aside') ? 1 : 0, r(f?.top ?? -1), r(f?.bottom ?? -1)];
++}
++
++/** Looks at every frame from now on. */
++export function labWatch(): boolean {
++	rows = [];
++	if (on) return false;
++	on = true;
++	const step = () => {
++		if (rows.length < 20000) rows.push(look());
++		requestAnimationFrame(step);
++	};
++	requestAnimationFrame(step);
++	return true;
++}
++
++/** The frames since the last look, and how all stands now. */
++export function labTaken() {
++	const taken = rows;
++	rows = [];
++	const at = (e: Element | null | undefined) => {
++		if (!e) return null;
++		const b = e.getBoundingClientRect();
++		const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
++		return { top: r(b.top), bottom: r(b.bottom), left: r(b.left), right: r(b.right), hit: !!hit && (e.contains(hit) || hit.contains(e)) && hit !== document.documentElement && hit !== document.body };
++	};
++	return { on, rows: taken, now: performance.now(), rest: look(), bar: at(bar()), fab: at(fab()), client: document.documentElement.clientHeight, safe: getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom') };
++}
+diff --git a/web/compatibility/src/suite/areas/lab.ts b/web/compatibility/src/suite/areas/lab.ts
+new file mode 100644
+index 000000000..6586200e3
+--- /dev/null
++++ b/web/compatibility/src/suite/areas/lab.ts
+@@ -0,0 +1,74 @@
++// The trial of the tab bar that goes aside: real fingers up and down a page, filmed, pictured and read frame by frame.
++import { spawn, type ChildProcess } from 'node:child_process';
++import { mkdir, writeFile } from 'node:fs/promises';
++import { join } from 'node:path';
++import { setTimeout as delay } from 'node:timers/promises';
++import { area, scenario } from '../context.ts';
++import { path, settled } from '../wait.ts';
++import { visit } from '../visit.ts';
++
++type Move = 'up' | 'down' | 'little up' | 'little down' | 'quick up' | 'quick down' | 'slow up' | 'slow down';
++const LIST: Move[] = ['up', 'up', 'down', 'up', 'down', 'down', 'down', 'little down', 'little up', 'little down', 'up', 'little down', 'little up', 'quick up', 'quick up', 'up', 'up', 'little up', 'down', 'slow up', 'slow down', 'quick down', 'quick down', 'quick up', 'down', 'up'];
++const SHORT: Move[] = ['up', 'down', 'up', 'little down', 'quick up', 'quick up', 'up', 'down', 'quick down', 'quick down', 'little down', 'up'];
++
++area(() => {
++	for (const [n, route, moves] of [['list', 'elearning', LIST], ['catalogue', 'elearning/catalog', SHORT], ['day', 'calendar?view=day', SHORT], ['services', 'services', SHORT]] as const)
++		scenario(`lab swipes ${n}`, async (t, c) => {
++			const d = c.device;
++			const folder = join(c.results, 'lab', n);
++			await mkdir(folder, { recursive: true });
++			if (d.orientation) await d.orientation.set('portrait');
++			await visit(d, c.site, route);
++			const first = await d.screenshot('screen');
++			await writeFile(join(folder, '00-start.png'), first);
++			const x = Math.round(first.readUInt32BE(16) / 2);
++			const h = first.readUInt32BE(20);
++			let own: ChildProcess | undefined;
++			if (d.film) await d.film.start(join(folder, 'film.mp4'));
++			else {
++				own = spawn('xcrun', ['simctl', 'io', 'booted', 'recordVideo', '--codec=h264', '--force', join(folder, 'film.mp4.raw.mp4')], { stdio: 'ignore' });
++				own.on('error', () => {});
++				await delay(5000);
++			}
++			const filmed = Date.now();
++			const notes: unknown[] = [];
++			try {
++				await d.call('labWatch', []);
++				let y = 0;
++				for (const [i, asked] of moves.entries()) {
++					// A long pull at the page's top would have Safari load the page again.
++					const move: Move = y <= 0 && asked.endsWith('down') ? 'little down' : asked;
++					const part = move.startsWith('little') ? 0.1 : 0.38;
++					const ms = move.startsWith('quick') ? 130 : move.startsWith('slow') ? 1600 : 380;
++					const [low, high] = [Math.round(h * 0.68), Math.round(h * (0.68 - part))];
++					const began = Date.now();
++					await d.swipe({ x, y: move.endsWith('up') ? low : high }, { x, y: move.endsWith('up') ? high : low }, ms);
++					await delay(1800);
++					await settled(d);
++					const asks = Date.now();
++					const taken = await d.call('labTaken', []);
++					const told = Date.now();
++					if (!taken.on) await d.call('labWatch', []);
++					y = taken.rest[1];
++					await writeFile(join(folder, `${String(i + 1).padStart(2, '0')}-${move.replace(' ', '-')}.png`), await d.screenshot('screen'));
++					const bars = i % 3 === 0 || i === moves.length - 1 ? await d.bars.measure() : undefined;
++					notes.push({ i: i + 1, move, began, asks, told, bars, screen: h, ...taken });
++					t.diagnostic(`${n} ${i + 1} ${move}: page at ${y} of ${taken.rest[2]}, window ${taken.rest[3]}, bar ${taken.rest[8] ? 'aside' : 'there'} at ${taken.rest[6]}, button ${taken.fab ? `${taken.fab.top} to ${taken.fab.bottom}, ${taken.fab.hit ? 'free' : 'COVERED'}` : 'none'}${bars ? `, browser's bars ${bars.top}/${bars.bottom}` : ''}`);
++				}
++				const last = await d.call('labTaken', []);
++				if (last.fab) {
++					const from = await path(d);
++					await d.press({ css: '.fab' });
++					await delay(2500);
++					await writeFile(join(folder, '99-pressed.png'), await d.screenshot('screen'));
++					t.diagnostic(`${n}: the button pressed with the bar ${last.rest[8] ? 'aside' : 'there'}: ${from} to ${await path(d)}`);
++				}
++			} finally {
++				await writeFile(join(folder, 'frames.json'), JSON.stringify({ filmed, notes }));
++				if (own) {
++					own.kill('SIGINT');
++					await delay(6000);
++				} else await d.film?.stop();
++			}
++		});
++});
+diff --git a/web/compatibility/src/suite/files.ts b/web/compatibility/src/suite/files.ts
+index a1a23e092..88a60ffc4 100644
+--- a/web/compatibility/src/suite/files.ts
++++ b/web/compatibility/src/suite/files.ts
+@@ -10,6 +10,8 @@ const suite = (name: string) => fileURLToPath(new URL(`./areas/${name}.ts`, impo
+ /** Every area, in the order a configuration runs them. The popup safety net comes last. */
+ export const AREAS = [
+ 	'start',
++	'lab',
++	'bars',
+ 	// Before any page of the app loads: the interrupted network needs code no worker has cached yet.
+ 	'network',
+ 	'pages',
+@@ -19,7 +21,6 @@ export const AREAS = [
+ 	'keyboard',
+ 	'obscured',
+ 	'turning',
+-	'bars',
+ 	'text',
+ 	'windows',
+ 	'desktop-site',
