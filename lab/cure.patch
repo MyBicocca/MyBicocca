@@ -1,187 +1,61 @@
-diff --git a/web/apps/consumer/src/lib/ui/fixedInPlace.ts b/web/apps/consumer/src/lib/ui/fixedInPlace.ts
-index 4b93c0b..5cdeb96 100644
---- a/web/apps/consumer/src/lib/ui/fixedInPlace.ts
-+++ b/web/apps/consumer/src/lib/ui/fixedInPlace.ts
-@@ -3,28 +3,30 @@ const STEP_PX = 2;
- 
- /**
-  * On an opened foldable and a tablet Firefox lays a page out as for a computer and zooms it to a field typed
-- * in. As the keyboard goes and the page fits its window again, Firefox takes the scrolled page back to its
-- * start, and at times goes on drawing what is fixed in the window where it was: after CoffeecApp's sign-in
-- * a dialog showed 40 px lower than it was, and its X and "Annulla" took no finger (Firefox 162 on Android
-- * 16, 7 of 19 times). A scroll there and back puts it right, but only before a finger has dragged the page:
-- * it is done at once.
-+ * in. As the keyboard goes, the page becomes shorter, or fits its window again. Firefox takes the scrolled
-+ * page back to its new end, and at times goes on drawing what is fixed in the window where it was: after
-+ * CoffeecApp's sign-in a dialog showed 40 px lower than it was, and its X and "Annulla" took no finger
-+ * (Firefox 162 on Android 16, 7 of 19 times; 21 px where the page could still scroll by 19, 4 of 14). A
-+ * scroll past that end and back puts it right, but only before a finger has dragged the page: it is done
-+ * at once.
-  *
-  * Where Firefox draws, the page cannot tell. It goes by what comes before it: the page shows a part of its
-- * width alone, it had been scrolled, stands at its start and has nothing to scroll any more. In Firefox on
-- * Android only: no other browser has shown the fault.
-+ * width alone, it had been scrolled further than it can be now, and stands at its end. In Firefox on Android
-+ * only: no other browser has shown the fault.
-  */
- export function keepFixedInPlace(): () => void {
- 	const root = document.documentElement;
- 	if (!root.hasAttribute('data-firefox-android')) return () => {};
- 	let before = window.scrollY;
- 	let frame = 0;
--	const back = () => {
--		window.scrollTo({ top: 0, behavior: 'instant' });
-+	const back = (end: number) => {
-+		window.scrollTo({ top: end, behavior: 'instant' });
- 		// Drawn so first, then no longer than it is.
- 		frame = requestAnimationFrame(() => {
- 			frame = 0;
- 			root.style.minBlockSize = '';
--			before = 0;
-+			// Become shorter still meanwhile, it is taken back only now.
-+			before = end;
- 		});
- 	};
- 	const scrolled = () => {
-@@ -32,11 +34,13 @@ export function keepFixedInPlace(): () => void {
- 		const from = before;
- 		before = window.scrollY;
- 		const visible = window.visualViewport;
--		if (from <= 0 || before > 0 || !visible || visible.width > root.clientWidth - 2) return;
--		if (root.scrollHeight > window.innerHeight + 1) return;
--		root.style.minBlockSize = `${window.innerHeight + STEP_PX}px`;
--		window.scrollTo({ top: STEP_PX, behavior: 'instant' });
--		frame = requestAnimationFrame(() => (frame = requestAnimationFrame(back)));
-+		if (from <= before || !visible || visible.width > root.clientWidth - 2) return;
-+		const end = Math.max(0, root.scrollHeight - window.innerHeight);
-+		if (from <= end + 1 || Math.abs(before - end) > 1) return;
-+		root.dataset.ciNudged = (root.dataset.ciNudged ?? "") + ` ${Math.round(from)}>${Math.round(before)}`;
-+		root.style.minBlockSize = `${window.innerHeight + end + STEP_PX}px`;
-+		window.scrollTo({ top: end + STEP_PX, behavior: 'instant' });
-+		frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => back(end))));
- 	};
- 	window.addEventListener('scroll', scrolled, { passive: true });
- 	return () => {
-diff --git a/web/compatibility/src/page/firefoxPlace.ts b/web/compatibility/src/page/firefoxPlace.ts
-index 3fb9774..9a4d5db 100644
---- a/web/compatibility/src/page/firefoxPlace.ts
-+++ b/web/compatibility/src/page/firefoxPlace.ts
-@@ -19,6 +19,39 @@ export function onePlace(): { scrollY: number; pageTop: number } | null {
- 	return was;
- }
- 
-+/** For a lab: what a page could do by itself to have Firefox draw a dialog where it is. */
-+export async function labNudge(how: string): Promise<string> {
-+	const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
-+	const root = document.documentElement;
-+	const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-+	const from = scrollY;
-+	if (how === 'scroll') {
-+		const by = from > 2 ? -2 : 2;
-+		scrollTo({ top: from + by, behavior: 'instant' });
-+		await frame();
-+		scrollTo({ top: from, behavior: 'instant' });
-+	} else if (how === 'layer') {
-+		dialog.style.willChange = 'transform';
-+		await frame();
-+		dialog.style.willChange = '';
-+	} else if (how === 'hidden') {
-+		dialog.style.display = 'none';
-+		await frame();
-+		dialog.style.display = '';
-+	} else if (how === 'bar') {
-+		// Longer than the window for a moment: Firefox looks anew whether its bar may fold.
-+		root.style.minBlockSize = '200lvh';
-+		await frame();
-+		scrollTo({ top: from + 120, behavior: 'instant' });
-+		await frame();
-+		scrollTo({ top: from, behavior: 'instant' });
-+		await frame();
-+		root.style.minBlockSize = '';
-+	}
-+	await frame();
-+	return how + ', scrolled ' + Math.round(from) + ' to ' + Math.round(scrollY) + ' begun' + (root.dataset.ciNudged ?? ' never');
-+}
-+
- /** How long the page's place must stay the same: Firefox corrected it up to 572 ms after a script's scroll. */
- const PLACE_STILL = 800;
- 
-diff --git a/web/compatibility/src/page/index.ts b/web/compatibility/src/page/index.ts
-index df77579..89ac2d0 100644
---- a/web/compatibility/src/page/index.ts
-+++ b/web/compatibility/src/page/index.ts
-@@ -34,7 +34,7 @@ import { aimed, erase, paint, repaintOver, target } from './marks.ts';
- import { fillWindow, inReach, liftFromBottom, panFrom, seek, unseen } from './seek.ts';
- import { holdToast, keepToast, letToastGo, toastOver } from './toasts.ts';
- import { endAsLeft } from './ending.ts';
--import { onePlace, onePlaceStill } from './firefoxPlace.ts';
-+import { labNudge, onePlace, onePlaceStill } from './firefoxPlace.ts';
- import { historyMoves } from './history.ts';
- import { pressArm, pressSeen, sinceScroll } from './press.ts';
- import { layoutShift, layoutShiftReset } from './shift.ts';
-@@ -63,6 +63,7 @@ export const api = {
- 	liftFromBottom,
- 	onePlace,
- 	onePlaceStill,
-+	labNudge,
- 	endAsLeft,
- 	inReach,
- 	panFrom,
 diff --git a/web/compatibility/src/suite/areas/turning.ts b/web/compatibility/src/suite/areas/turning.ts
-index 201a69e..8121483 100644
+index 201a69e..1535cea 100644
 --- a/web/compatibility/src/suite/areas/turning.ts
 +++ b/web/compatibility/src/suite/areas/turning.ts
-@@ -62,6 +62,55 @@ const hasNoFullScreen = (target: Target) => target.kind === 'android' && target.
+@@ -62,6 +62,58 @@ const hasNoFullScreen = (target: Target) => target.kind === 'android' && target.
  area(() => {
  	// On a phone, turned, the message covers the dialog (suite/upright.ts); turned back, the dialog must be as
  	// it was all the same, though the message changed the page's width and what it showed meanwhile.
-+	scenario('lab dialog over a page', async (_t, c) => {
++	scenario('lab a button without marks', async (_t, c) => {
 +		const d = c.device;
 +		const { PNG } = await import('pngjs');
 +		const { writeFile } = await import('node:fs/promises');
 +		const { layerNamed, openLayer } = await import('../layers.ts');
-+		const look = async (name: string) => {
-+			const seen = await d.call('viewport', [], { again: true });
-+			const places = await d.call('dialogPlaces', [], { again: true });
-+			const bars = await d.bars!.measure();
++		const keep = async (name: string) => {
 +			const shot = await d.screenshot('screen');
-+			const { width, height, data } = PNG.sync.read(shot);
-+			const ratio = seen.devicePixelRatio;
-+			const at = await d.call('standing', [], { again: true });
-+			const box = at.over[0];
-+			if (!box || !at.dialog) return console.log(`LAB ${name}: no dialog`);
-+			const scale = ratio * seen.visual.scale;
-+			const x = Math.round((box.left + (box.right - box.left) * 0.3 - seen.visual.offsetLeft) * scale);
-+			let top = -1;
-+			for (let y = bars.top, run = 0; y < height && top < 0; y++) {
-+				const i = (y * width + x) * 4;
-+				run = data[i]! > 250 && data[i + 1]! > 250 && data[i + 2]! > 250 ? run + 1 : 0;
-+				if (run === 60) top = y - 59;
-+			}
-+			const drawn = (top - bars.top) / scale;
-+			const told = box.top - seen.visual.offsetTop;
-+			const off = Math.round((drawn - told) * 10) / 10;
-+			console.log(`LAB ${name}: drawn ${drawn.toFixed(1)}, the page has it at ${told.toFixed(1)}, ${off} px lower; window ${seen.innerWidth}x${seen.innerHeight}, visible ${Math.round(seen.visual.width)}x${Math.round(seen.visual.height)}@${Math.round(seen.visual.offsetTop)}, scale ${seen.visual.scale.toFixed(2)}, scrolled ${Math.round(seen.scrollY)}, bars ${bars.top}/${bars.bottom}, begun${(await d.call('labNudge', ['none'], { again: true })).split('begun')[1]}`);
-+			if (Math.abs(off) > 3) await writeFile(`${c.results}/lab-${name.replaceAll(/[^a-z0-9]+/gi, '-')}.png`, shot);
-+			return off;
++			await writeFile(`${c.results}/lab-${name}.png`, shot);
++			return PNG.sync.read(shot);
 +		};
-+		const kinds = ['scroll', 'layer', 'hidden', 'bar'];
-+		for (let round = 1; round <= 14; round++)
++		const differ = (a: InstanceType<typeof PNG>, b: InstanceType<typeof PNG>) => {
++			let n = 0;
++			// Below the status bar, whose clock goes on.
++			for (let i = a.width * 90 * 4; i < a.data.length; i += 4 * 37) if (Math.abs(a.data[i]! - b.data[i]!) > 12) n++;
++			return n;
++		};
++		const says = async () => {
++			const v = await d.call('viewport', [], { again: true });
++			const open = (await d.call('standing', [], { again: true })).dialog;
++			return `dialog ${open}, scrolled ${Math.round(v.scrollY)}, visible ${Math.round(v.visual.width)}x${Math.round(v.visual.height)}@${Math.round(v.visual.offsetLeft)},${Math.round(v.visual.offsetTop)} of ${v.innerWidth}x${v.innerHeight}`;
++		};
++		let good = 0;
++		for (let round = 1; round <= 24; round++)
 +			try {
-+				await openLayer(d, c.site, layerNamed(round % 3 ? 'coffeecapp-delete' : 'coffeecapp-unlink'));
-+				await delay(900);
-+				if (Math.abs((await look(`${round} opened`)) ?? 0) <= 3) continue;
-+				await delay(5000);
-+				if (Math.abs((await look(`${round} after 6 s`)) ?? 0) <= 3) continue;
-+				for (let i = 0; i < kinds.length; i++) {
-+					const how = kinds[(i + round) % kinds.length]!;
-+					const said = await d.call('labNudge', [how]);
-+					await delay(700);
-+					if (Math.abs((await look(`${round} ${said}`)) ?? 0) <= 3) break;
-+				}
++				await openLayer(d, c.site, layerNamed('coffeecapp-delete'));
++				good++;
 +			} catch (error) {
-+				console.log(`LAB ${round} failed ${String(error).slice(0, 300)}`);
++				console.log(`LAB ${round} failed ${String(error).slice(0, 420)}`);
++				if (!String(error).includes('no marker')) continue;
++				console.log(`LAB ${round} after ${good} good: ${await says()}`);
++				const at = await d.call('target', [], { again: true });
++				if (!at) {
++					console.log(`LAB ${round}: the button is gone`);
++					continue;
++				}
++				const bars = await d.bars!.measure();
++				const scale = at.viewport.devicePixelRatio * at.viewport.visual.scale;
++				const x = Math.round((at.rect.x + at.rect.width / 2 - at.viewport.visual.offsetLeft) * scale);
++				const y = Math.round(bars.top + (at.rect.y + at.rect.height / 2 - at.viewport.visual.offsetTop) * scale);
++				const before = await keep(`${round}-before`);
++				await d.call('pressArm', []).catch((e) => console.log(`LAB ${round} arm ${String(e).slice(0, 100)}`));
++				// A finger's tap on the place the page has it at.
++				await d.swipe({ x, y }, { x, y }, 120);
++				for (const wait of [700, 2500, 6000]) {
++					await delay(wait);
++					const now = await keep(`${round}-after-${wait}`);
++					console.log(`LAB ${round} tapped ${x},${y}, ${wait} ms on: ${await says()}; ${differ(before, now)} points of the picture are others; the press ${JSON.stringify(await d.call('pressSeen', []).catch((e) => String(e).slice(0, 100)))}`);
++				}
 +			}
++		console.log(`LAB ${good} of 24 opened`);
 +	}, { timeout: 60 * 60_000 });
 +
  	scenario('dialog after turning twice', async (t, c) => {
