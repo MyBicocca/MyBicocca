@@ -14,7 +14,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { state: new, ref: 5b5ac8997c04d5d0408ed8d2ac8e37799e35156b }
+          - { state: new, ref: fef19a75b090351170e392d30f36bedcc22dee6b }
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false, path: probe }
       - uses: actions/checkout@v4
-        with: { persist-credentials: false, path: new, ref: 5b5ac8997c04d5d0408ed8d2ac8e37799e35156b }
+        with: { persist-credentials: false, path: new, ref: fef19a75b090351170e392d30f36bedcc22dee6b }
       - run: (cd new && if [ -s ../probe/lab/cure.patch ]; then git apply ../probe/lab/cure.patch; fi) && cp -r new/.github .github && ln -s new/web web
       - uses: actions/setup-node@v4
         with: { node-version: '24' }

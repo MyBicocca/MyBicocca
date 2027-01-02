@@ -1,5 +1,68 @@
+diff --git a/web/apps/consumer/src/lib/ui/fixedInPlace.ts b/web/apps/consumer/src/lib/ui/fixedInPlace.ts
+index 4b93c0b..8a64de8 100644
+--- a/web/apps/consumer/src/lib/ui/fixedInPlace.ts
++++ b/web/apps/consumer/src/lib/ui/fixedInPlace.ts
+@@ -3,28 +3,29 @@ const STEP_PX = 2;
+ 
+ /**
+  * On an opened foldable and a tablet Firefox lays a page out as for a computer and zooms it to a field typed
+- * in. As the keyboard goes and the page fits its window again, Firefox takes the scrolled page back to its
+- * start, and at times goes on drawing what is fixed in the window where it was: after CoffeecApp's sign-in
+- * a dialog showed 40 px lower than it was, and its X and "Annulla" took no finger (Firefox 162 on Android
+- * 16, 7 of 19 times). A scroll there and back puts it right, but only before a finger has dragged the page:
+- * it is done at once.
++ * in. As the keyboard goes, the page becomes shorter, or fits its window again. Firefox takes the scrolled
++ * page back to its new end, and at times goes on drawing what is fixed in the window where it was: after
++ * CoffeecApp's sign-in a dialog showed 40 px lower than it was, and its X and "Annulla" took no finger
++ * (Firefox 162 on Android 16, 7 of 19 times; 21 px where the page could still scroll by 19, 4 of 14). A
++ * scroll past that end and back puts it right, but only before a finger has dragged the page: it is done
++ * at once.
+  *
+  * Where Firefox draws, the page cannot tell. It goes by what comes before it: the page shows a part of its
+- * width alone, it had been scrolled, stands at its start and has nothing to scroll any more. In Firefox on
+- * Android only: no other browser has shown the fault.
++ * width alone, it had been scrolled further than it can be now, and stands at its end. In Firefox on Android
++ * only: no other browser has shown the fault.
+  */
+ export function keepFixedInPlace(): () => void {
+ 	const root = document.documentElement;
+ 	if (!root.hasAttribute('data-firefox-android')) return () => {};
+ 	let before = window.scrollY;
+ 	let frame = 0;
+-	const back = () => {
+-		window.scrollTo({ top: 0, behavior: 'instant' });
++	const back = (end: number) => {
++		window.scrollTo({ top: end, behavior: 'instant' });
+ 		// Drawn so first, then no longer than it is.
+ 		frame = requestAnimationFrame(() => {
+ 			frame = 0;
+ 			root.style.minBlockSize = '';
+-			before = 0;
++			before = window.scrollY;
+ 		});
+ 	};
+ 	const scrolled = () => {
+@@ -32,11 +33,13 @@ export function keepFixedInPlace(): () => void {
+ 		const from = before;
+ 		before = window.scrollY;
+ 		const visible = window.visualViewport;
+-		if (from <= 0 || before > 0 || !visible || visible.width > root.clientWidth - 2) return;
+-		if (root.scrollHeight > window.innerHeight + 1) return;
+-		root.style.minBlockSize = `${window.innerHeight + STEP_PX}px`;
+-		window.scrollTo({ top: STEP_PX, behavior: 'instant' });
+-		frame = requestAnimationFrame(() => (frame = requestAnimationFrame(back)));
++		if (from <= before || !visible || visible.width > root.clientWidth - 2) return;
++		const end = Math.max(0, root.scrollHeight - window.innerHeight);
++		if (from <= end + 1 || Math.abs(before - end) > 1) return;
++		root.dataset.ciNudged = (root.dataset.ciNudged ?? "") + ` ${Math.round(from)}>${Math.round(before)}`;
++		root.style.minBlockSize = `${window.innerHeight + end + STEP_PX}px`;
++		window.scrollTo({ top: end + STEP_PX, behavior: 'instant' });
++		frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => back(end))));
+ 	};
+ 	window.addEventListener('scroll', scrolled, { passive: true });
+ 	return () => {
 diff --git a/web/compatibility/src/page/firefoxPlace.ts b/web/compatibility/src/page/firefoxPlace.ts
-index 3fb9774..a192d9d 100644
+index 3fb9774..9a4d5db 100644
 --- a/web/compatibility/src/page/firefoxPlace.ts
 +++ b/web/compatibility/src/page/firefoxPlace.ts
 @@ -19,6 +19,39 @@ export function onePlace(): { scrollY: number; pageTop: number } | null {
@@ -36,14 +99,14 @@ index 3fb9774..a192d9d 100644
 +		root.style.minBlockSize = '';
 +	}
 +	await frame();
-+	return how + ', scrolled ' + Math.round(from) + ' to ' + Math.round(scrollY);
++	return how + ', scrolled ' + Math.round(from) + ' to ' + Math.round(scrollY) + ' begun' + (root.dataset.ciNudged ?? ' never');
 +}
 +
  /** How long the page's place must stay the same: Firefox corrected it up to 572 ms after a script's scroll. */
  const PLACE_STILL = 800;
  
 diff --git a/web/compatibility/src/page/index.ts b/web/compatibility/src/page/index.ts
-index 92d1a0f..9390aaf 100644
+index df77579..89ac2d0 100644
 --- a/web/compatibility/src/page/index.ts
 +++ b/web/compatibility/src/page/index.ts
 @@ -34,7 +34,7 @@ import { aimed, erase, paint, repaintOver, target } from './marks.ts';
@@ -64,7 +127,7 @@ index 92d1a0f..9390aaf 100644
  	inReach,
  	panFrom,
 diff --git a/web/compatibility/src/suite/areas/turning.ts b/web/compatibility/src/suite/areas/turning.ts
-index 5905609..7dadb18 100644
+index 201a69e..518b28e 100644
 --- a/web/compatibility/src/suite/areas/turning.ts
 +++ b/web/compatibility/src/suite/areas/turning.ts
 @@ -62,6 +62,55 @@ const hasNoFullScreen = (target: Target) => target.kind === 'android' && target.
@@ -97,7 +160,7 @@ index 5905609..7dadb18 100644
 +			const drawn = (top - bars.top) / scale;
 +			const told = box.top - seen.visual.offsetTop;
 +			const off = Math.round((drawn - told) * 10) / 10;
-+			console.log(`LAB ${name}: drawn ${drawn.toFixed(1)}, the page has it at ${told.toFixed(1)}, ${off} px lower; window ${seen.innerWidth}x${seen.innerHeight}, visible ${Math.round(seen.visual.width)}x${Math.round(seen.visual.height)}@${Math.round(seen.visual.offsetTop)}, scale ${seen.visual.scale.toFixed(2)}, scrolled ${Math.round(seen.scrollY)}, bars ${bars.top}/${bars.bottom}, parts ${places.parts.length}`);
++			console.log(`LAB ${name}: drawn ${drawn.toFixed(1)}, the page has it at ${told.toFixed(1)}, ${off} px lower; window ${seen.innerWidth}x${seen.innerHeight}, visible ${Math.round(seen.visual.width)}x${Math.round(seen.visual.height)}@${Math.round(seen.visual.offsetTop)}, scale ${seen.visual.scale.toFixed(2)}, scrolled ${Math.round(seen.scrollY)}, bars ${bars.top}/${bars.bottom}, begun${(await d.call('labNudge', ['none'], { again: true })).split('begun')[1]}`);
 +			if (Math.abs(off) > 3) await writeFile(`${c.results}/lab-${name.replaceAll(/[^a-z0-9]+/gi, '-')}.png`, shot);
 +			return off;
 +		};
