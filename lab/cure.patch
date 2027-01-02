@@ -1,134 +1,94 @@
-diff --git a/web/compatibility/src/devices/android/closeTabs.test.ts b/web/compatibility/src/devices/android/closeTabs.test.ts
-index 7213b99..57e3d0d 100644
---- a/web/compatibility/src/devices/android/closeTabs.test.ts
-+++ b/web/compatibility/src/devices/android/closeTabs.test.ts
-@@ -1,6 +1,6 @@
- import assert from 'node:assert/strict';
- import { test } from 'node:test';
--import { closeTabs, inNoTab, numbersTabs, TabStuck, type TabDriver } from './closeTabs.ts';
-+import { closeTabs, inNoTab, numbersTabs, pagesSaid, tabsBeside, TabStuck, type TabDriver } from './closeTabs.ts';
- import { afterRebuild } from './page.ts';
- 
- const DIED = 'session deleted';
-@@ -109,6 +109,19 @@ test("a page Chrome keeps in no tab is not taken for a tab a scenario opened", (
- 	for (const unread of [undefined, null, {}, 'no answer', [null]]) assert.deepEqual(inNoTab(unread, main, [kept], true), []);
- });
- 
-+test('a driver that begins on a page in no tab is sent to the tab, and one on a tab stays', () => {
-+	const [tab, kept] = ['2D583416711892F07C0CFAF815B736BC', '1F454468E58F27428D08821CCFDDC66A'];
-+	const page = (id: string) => ({ id, type: 'page', url: '' });
-+	const list = [page(kept), page('0')];
-+	assert.deepEqual(tabsBeside(list, kept, [kept, tab]), [tab]);
-+	assert.equal(tabsBeside(list, tab, [kept, tab]), undefined, 'on the tab');
-+	assert.deepEqual(tabsBeside(list, kept, [kept]), [], 'the tab is not there yet');
-+	assert.equal(tabsBeside([page(tab), page(kept)], kept, [kept, tab]), undefined, 'a browser that gives its tabs no numbers');
-+	for (const unread of [undefined, {}, [null]]) assert.equal(tabsBeside(unread, kept, [kept, tab]), undefined);
-+	assert.equal(pagesSaid([page('0')], [tab]), `page 0 ; the driver's handles: ${tab}`);
-+	assert.equal(pagesSaid(undefined, []), "no list; the driver's handles: ");
-+});
-+
- test('a page in no tab is not followed for the tab the browser builds again, also while it is alone', () => {
- 	const [main, next, kept] = ['2D583416711892F07C0CFAF815B736BC', '6B0C6B5B1E0F4C0FA0F3C3B8E1E9A001', '1F454468E58F27428D08821CCFDDC66A'];
- 	const page = (id: string) => ({ id, type: 'page', url: '' });
-diff --git a/web/compatibility/src/devices/android/closeTabs.ts b/web/compatibility/src/devices/android/closeTabs.ts
-index 5908683..1409ee3 100644
---- a/web/compatibility/src/devices/android/closeTabs.ts
-+++ b/web/compatibility/src/devices/android/closeTabs.ts
-@@ -32,6 +32,21 @@ export function inNoTab(list: unknown, main: string, handles: readonly string[],
- 	return handles.filter((h) => ids.has(h));
- }
- 
-+/**
-+ * The driver's tabs where it is itself, as a session begins, on a page in no tab (`inNoTab`): that one is there by its
-+ * target's id beside tabs with numbers. Empty while none is among its handles yet; undefined where the driver is on a
-+ * tab, or the list does not say. A script sent to such a page got no answer, and the browser was taken for dead: so it is
-+ * concluded from two starts of Chrome 159 on Android 12 and 13 (CI run 53256142926).
-+ */
-+export function tabsBeside(list: unknown, on: string, handles: readonly string[]): string[] | undefined {
-+	const ids = pageIds(list);
-+	return ids.has(on) && [...ids].some((id) => /^\d+$/.test(id)) ? handles.filter((h) => !ids.has(h)) : undefined;
-+}
-+
-+/** What the browser's list says of its pages, and the driver's handles, for the log. */
-+export const pagesSaid = (list: unknown, handles: readonly string[]) =>
-+	`${Array.isArray(list) ? list.map((t) => (t ?? {}) as Record<string, unknown>).map((t) => `${String(t.type)} ${String(t.id)} ${String(t.url).slice(0, 80)}`).join(', ') || 'nothing' : 'no list'}; the driver's handles: ${handles.join(', ')}`;
-+
- /** Whether a browser's list gives its tabs numbers: one of them has one, and the device's own tab is not there by its target's id. */
- export function numbersTabs(list: unknown, main: string): boolean {
- 	const ids = pageIds(list);
-diff --git a/web/compatibility/src/devices/android/joined.test.ts b/web/compatibility/src/devices/android/joined.test.ts
-index 44df717..093faa9 100644
---- a/web/compatibility/src/devices/android/joined.test.ts
-+++ b/web/compatibility/src/devices/android/joined.test.ts
-@@ -379,6 +379,22 @@ test("a new tab is told from a page of the browser's own by the socket the brows
- 	await device.close();
- });
- 
-+test('a start that finds the driver on a page in no tab goes on in the tab', async () => {
-+	const { state } = phone('com.opera.browser', '105.1.5290.92006');
-+	appium.contexts = ['NATIVE_APP', 'WEBVIEW_com.opera.browser'];
-+	android.devtools = () => [{ type: 'page', id: '7' }, { type: 'page', id: 'tab-1' }];
-+	// The tab is among the driver's handles only when they are asked for again.
-+	let asks = 0;
-+	Object.defineProperty(state, 'handles', { configurable: true, get: () => (++asks > 1 ? ['tab-1', 'tab-2'] : ['tab-1']) });
-+	const device = await start(target({ browser: 'opera' }));
-+	assert.equal(asked.findLast((said) => said.includes('POST /window ')), 'session  POST /window {"handle":"tab-2"}');
-+	assert.ok(device.startNotes!().some((note) => note.includes('keeps in no tab: it went to the tab')));
-+	await device.close();
-+	// None at all: a browser that cannot be driven, said in those words.
-+	Object.defineProperty(state, 'handles', { configurable: true, get: () => ['tab-1'] });
-+	await assert.rejects(start(target({ browser: 'opera' })), /keeps in no tab, and no tab is among its handles/);
-+});
-+
- test('a tab the page opens by its own click is looked for from that click on', async () => {
- 	const { device, through } = await firefox('162.0.1');
- 	await device.press(BUTTON);
-diff --git a/web/compatibility/src/devices/android/page/tabs.ts b/web/compatibility/src/devices/android/page/tabs.ts
-index 91172d7..affeab9 100644
---- a/web/compatibility/src/devices/android/page/tabs.ts
-+++ b/web/compatibility/src/devices/android/page/tabs.ts
-@@ -9,7 +9,7 @@ import type { AndroidSetup, Common, Notes } from '../parts.ts';
- import type { Handles, Reached } from '../start/reached.ts';
- import { afterRebuild, Claims, isDead, openedDocument, ProbeChannel, WebDriverChannel, type PageChannel } from '../page.ts';
- import { tabsOpen, type UiNode } from '../ui.ts';
--import { closeTabs, inNoTab, numbersTabs, TabStuck } from '../closeTabs.ts';
-+import { closeTabs, inNoTab, numbersTabs, pagesSaid, tabsBeside, TabStuck } from '../closeTabs.ts';
- import { BACK } from '../keys.ts';
- 
- /**
-@@ -80,12 +80,32 @@ export class Tabs {
- 	/** The tab the driver is on is this device's own; every tab there now is not a new one. */
- 	async adoptWindows() {
- 		const handles = this.#handles;
--		const [handle, all] = await this.#d.web(async (b) => [await b.getWindowHandle(), await b.getWindowHandles()] as const);
-+		const { handle, all, pages } = await this.#onATab();
- 		if (handles) handles.main = handles.current = handle;
- 		this.#startHandles = new Set(all);
- 		this.#known = new Set(all);
--		this.#numbered = numbersTabs(await this.#pages(), handle);
--		if (this.#app?.engine === 'chromium') console.log(`${this.info.browser}'s own list ${this.#numbered ? 'numbers its tabs: a page of its own in no tab is told from them' : 'gives its tabs no numbers: every page counts as a tab'}`);
-+		this.#numbered = numbersTabs(pages, handle);
-+		if (this.#app?.engine === 'chromium') console.log(`${this.info.browser}'s own list ${this.#numbered ? 'numbers its tabs: a page of its own in no tab is told from them' : 'gives its tabs no numbers: every page counts as a tab: ' + pagesSaid(pages, all)}`);
-+	}
-+
-+	/** The tab the driver is on, taken there first where it is on a page in no tab (`tabsBeside`); with all it has, and the browser's list. */
-+	async #onATab(): Promise<{ handle: string; all: string[]; pages: unknown }> {
-+		for (const end = Date.now() + 5000; ; await this.#d.sleep(500)) {
-+			const [on, all] = await this.#d.web(async (b) => [await b.getWindowHandle(), await b.getWindowHandles()] as const);
-+			const pages = await this.#pages();
-+			const beside = this.#app?.engine === 'chromium' ? tabsBeside(pages, on, all) : undefined;
-+			if (!beside) return { handle: on, all, pages };
-+			console.log(`${this.info.browser}: the driver is on ${on}, a page in no tab. ${pagesSaid(pages, all)}`);
-+			const [tab] = beside;
-+			if (tab) {
-+				await this.#d.web((b) => b.switchToWindow(tab));
-+				const line = `The driver was on a page ${this.info.browser} keeps in no tab: it went to ${beside.length > 1 ? `the first of ${beside.length} tabs` : 'the tab'}`;
-+				console.log(`::notice title=Driver in no tab::${this.info.system}: ${line}`);
-+				this.#notes.startNotes.push(line);
-+				return { handle: tab, all, pages };
-+			}
-+			if (Date.now() > end) throw new DeviceDied(`The driver is on a page ${this.info.browser} keeps in no tab, and no tab is among its handles`);
-+		}
+diff --git a/web/compatibility/src/devices/android/input/press.ts b/web/compatibility/src/devices/android/input/press.ts
+index aa4f3ea..eae7e83 100644
+--- a/web/compatibility/src/devices/android/input/press.ts
++++ b/web/compatibility/src/devices/android/input/press.ts
+@@ -3,7 +3,7 @@
+ import type { Rect, Viewport } from '../../../page/contract.ts';
+ import { NotPressable, PressCovered, describeControl, type Device, type DeviceInfo, type Point } from '../../device.ts';
+ import { armClick, clicked, ClickedElsewhere, pressedAgain } from '../../clicked.ts';
+-import { explainMarkers, holdsStill, leftItsPlace, LIFT_EDGE, notDrawnYet, panFor, redrawPartlySeen, resizedMeanwhile, standing, stillAfterKeyboard, untilDrawn, viewMoved, viewText, wentWithPage, type Markers, type Placed } from '../../native.ts';
++import { explainMarkers, holdsStill, leftItsPlace, LIFT_EDGE, middleInSight, notDrawnYet, panFor, redrawPartlySeen, resizedMeanwhile, standing, stillAfterKeyboard, untilDrawn, viewMoved, viewText, wentWithPage, type Markers, type Placed } from '../../native.ts';
+ import type { Emulator } from '../adb.ts';
+ import type { BrowserApp } from '../browsers.ts';
+ import { checkpoint } from '../../../core/lease.ts';
+@@ -77,8 +77,8 @@ export class Press {
+ 		this.#d = device;
  	}
  
- 	/** What the browser's DevTools socket lists on `/json/list`; undefined where it could not be read. */
+-	/** Where the marked control should be on screen, and how far from it to look first. */
+-	async #predict(what: string, rect: Rect, viewport: Viewport): Promise<{ at: Point; radius: number }> {
++	/** Where the marked control should be on screen, and how far from it to look first. `again`: at the second look. */
++	async #predict(what: string, rect: Rect, viewport: Viewport, again = false): Promise<{ at: Point; radius: number }> {
+ 		const scale = viewport.devicePixelRatio * viewport.visual.scale;
+ 		const radius = Math.max(48, (Math.max(rect.width, rect.height) * scale) / 2 + 32);
+ 		// `mobile: viewportElementRect` is Appium's, in its web context: a page driven outside Appium
+@@ -97,7 +97,13 @@ export class Press {
+ 				const message = firstLine(error);
+ 				if (/unknown (command|method)|not (yet )?implemented|unsupported|not a known command/i.test(message))
+ 					throw Error(`${what}: mobile: viewportElementRect is missing from this Appium driver (${message}): install uiautomator2 10.8 or later`);
+-				throw new OutsideView(`${what}: mobile: viewportElementRect failed (${message}): the control is outside the page's view`, { cause: error });
++				if (!again || !middleInSight(rect, viewport))
++					throw new OutsideView(`${what}: mobile: viewportElementRect failed (${message}): the control is outside the page's view`, { cause: error });
++				// Appium went on saying so after the keyboard had gone, of a link in full view on the screen ("Tag NFC", Chrome 138
++				// on Android 9, CI run 53256142926): placed as a page driven outside Appium is. The marks prove the place.
++				const line = `${what}: the driver has it outside the page's view, the page in sight: placed by the page view`;
++				console.log(`::notice title=Placed by the page view::${this.info.browser}: ${line}`);
++				this.#notes.actionNotes.push(line);
+ 			}
+ 		}
+ 		const view = pageView(await this.#d.sessions.tree(), this.#d.pkg());
+@@ -190,7 +196,7 @@ export class Press {
+ 		if (await this.#panTo(name, before)) return this.#prove(what, retried, lifted, resized);
+ 		let near: { at: Point; radius: number };
+ 		try {
+-			near = await this.#predict(name, before.rect, before.viewport);
++			near = await this.#predict(name, before.rect, before.viewport, retried);
+ 		} catch (error) {
+ 			// Sought in view, and out of it a moment later: a sheet still below the screen as it opens, a page
+ 			// drawn late after its scroll (Custom Tabs on Android 10 and 17, CI run 52878852159). Sought once more
+diff --git a/web/compatibility/src/devices/android/joined.test.ts b/web/compatibility/src/devices/android/joined.test.ts
+index e6412ac..8e9bbf6 100644
+--- a/web/compatibility/src/devices/android/joined.test.ts
++++ b/web/compatibility/src/devices/android/joined.test.ts
+@@ -364,6 +364,24 @@ test("a control with no mark on the screen gets a finger's scroll where Firefox
+ 	}
+ });
+ 
++test("a control the driver has outside the page's view is placed by the page view where the page has it in sight, and fails where not", async () => {
++	for (const inSight of [true, false]) {
++		const { page } = phone('com.android.chrome', '159.0.8154.112');
++		const device = await start(CHROME);
++		const target = page.target as () => { rect: object };
++		if (!inSight) page.target = () => ({ ...target(), rect: { ...target().rect, y: 2000 } });
++		appium.failing.push(/viewportElementRect/);
++		try {
++			if (inSight) await device.press(BUTTON);
++			else await assert.rejects(device.press(BUTTON), /the control is outside the page's view/);
++		} finally {
++			appium.failing.pop();
++		}
++		assert.equal(device.actionNotes!().filter((note) => note.includes('placed by the page view')).length, inSight ? 1 : 0);
++		await device.close();
++	}
++});
++
+ test('a control no mark of which is seen is sought once more, and looked for again only where that moves it', async () => {
+ 	// [how often it is scrolled away after it was found, whether it is pressed in the end]
+ 	for (const [times, pressed] of [[0, false], [1, true], [9, false]] as const) {
+diff --git a/web/compatibility/src/devices/native.ts b/web/compatibility/src/devices/native.ts
+index 4ca1f66..ba80c61 100644
+--- a/web/compatibility/src/devices/native.ts
++++ b/web/compatibility/src/devices/native.ts
+@@ -71,6 +71,12 @@ export function panFor({ rect, viewport: { innerWidth, innerHeight, visual } }:
+ 	return Math.abs(pan.x) > 1 || Math.abs(pan.y) > 1 ? pan : null;
+ }
+ 
++/** Whether the middle of a control is in the part of the page the screen shows, as the page has it. */
++export const middleInSight = (rect: Rect, { visual: v }: Viewport) => {
++	const [x, y] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
++	return x > v.offsetLeft && x < v.offsetLeft + v.width && y > v.offsetTop && y < v.offsetTop + v.height;
++};
++
+ /** Whether the page view moved or changed size between two looks: its visual viewport's place or height. */
+ export function viewMoved(a: Viewport, b: Viewport) {
+ 	return (
