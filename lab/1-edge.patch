@@ -1,0 +1,124 @@
+Date: Sat, 2 Jan 2027 13:24:38 +0100
+Subject: [PATCH] Compatibility: a window asked for too near the screen's edge
+ is given the whole side
+
+On an iPad with 27.2 Firefox's page was to be 640 high, which takes a window of 810 of the screen's 820 points. Its foot was pulled back to 797 each time, six times, until the 18 drags ran out, and the scenario failed. The run before, the screen's edge had caught it. A side that is held short of a size within 20 points of the edge, with no other place on the screen for it, is now dragged to the edge: the whole side is tested, and the log says so.
+---
+ .../src/devices/ios/windowSize.test.ts        | 47 +++++++++++++++++++
+ .../src/devices/ios/windowSize.ts             | 19 ++++++--
+ 2 files changed, 63 insertions(+), 3 deletions(-)
+
+diff --git a/web/compatibility/src/devices/ios/windowSize.test.ts b/web/compatibility/src/devices/ios/windowSize.test.ts
+index 929437ab3..56dfb86c8 100644
+--- a/web/compatibility/src/devices/ios/windowSize.test.ts
++++ b/web/compatibility/src/devices/ios/windowSize.test.ts
+@@ -193,6 +193,53 @@ test("a foot let go 14 points above the screen's lower edge, which takes it each
+ 	assert.match(String(log.mock.calls[0]?.arguments[0]), /asked 1280x720, the system gives 1180x734: .*the screen's whole height, 820 points, whose edge catches a corner so near/);
+ });
+ 
++/** A window at the top of an iPad Air's screen, 820 high, whose foot is pulled back to 797 when let go between there and the edge. */
++function pulledBack() {
++	let card: Card = { x: 310, y: 0, width: 375, height: 697 };
++	const drags: number[] = [];
++	const corner: Corner = {
++		card: async () => card,
++		page: async () => ({ width: card.width, height: card.height - 170 }),
++		drag: async (_dx, dy) => {
++			drags.push(dy);
++			if (Math.abs(dy) < 10) return card;
++			const foot = card.height + dy - Math.sign(dy) * 7;
++			card = { ...card, height: foot >= 819 ? 820 : Math.min(foot, 797) };
++			return card;
++		},
++		move: async () => card,
++		wait: async () => {},
++		closeSide: async () => {},
++		screen: { width: 1180, height: 820 },
++		pointsPerCss: 1,
++		bars: FIREFOX_BARS,
++		limits: { width: { least: 375 } }
++	};
++	return { corner, drags };
++}
++
++test("a foot pulled back each time from 10 points above the screen's lower edge: the whole height, and said so", async (t) => {
++	const log = t.mock.method(console, 'log', () => {});
++	const { corner, drags } = pulledBack();
++	assert.deepEqual(await sizeWindow(corner, { width: 375, height: 640 }), { width: 375, height: 650 });
++	assert.ok(drags.length <= 8, JSON.stringify(drags));
++	assert.match(String(log.mock.calls[0]?.arguments[0]), /asked 375x640, the system gives 375x650: the screen's whole height, 820 points, as a corner let go so near to its edge is pulled back$/);
++});
++
++test('a foot pulled back from further off than the edge reaches stays a fault: the whole height is no answer there', async () => {
++	// 795 of 820 points: 25 from the edge, and held at 760.
++	const { corner } = pulledBack();
++	let card: Card = { x: 310, y: 0, width: 375, height: 660 };
++	const held: Corner = {
++		...corner,
++		card: async () => card,
++		page: async () => ({ width: card.width, height: card.height - 170 }),
++		drag: async (_dx, dy) => (Math.abs(dy) < 10 ? card : (card = { ...card, height: Math.min(760, card.height + dy - Math.sign(dy) * 7) })),
++		move: async () => card
++	};
++	await assert.rejects(sizeWindow(held, { width: 375, height: 625 }), /gave the window a 375x\d+ viewport, not 375x625/);
++});
++
+ test("a window that does not stand at the screen's start: ends clear of the edge, which catches its corner as well", async () => {
+ 	const edge = { magnet: 17 };
+ 	const card = { x: 40, y: 76, width: 780, height: 482 };
+diff --git a/web/compatibility/src/devices/ios/windowSize.ts b/web/compatibility/src/devices/ios/windowSize.ts
+index aa80af4ab..86bf9162c 100644
+--- a/web/compatibility/src/devices/ios/windowSize.ts
++++ b/web/compatibility/src/devices/ios/windowSize.ts
+@@ -162,6 +162,7 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
+ 	/** By how much a side is to go: to where the page would be right, no further than the limit found. */
+ 	const way = (side: Side) => {
+ 		if (close(asked[side], page[side]) || caught[side] > 1) return 0;
++		if (whole[side]) return card[side] >= c.screen[side] - 1 ? 0 : c.screen[side] - card[side];
+ 		const { least = -Infinity, most = Infinity } = c.limits[side] ?? {};
+ 		const by = Math.min(most, Math.max(least, goal[side] ?? card[side] + off(side))) - card[side];
+ 		return Math.abs(by) <= 1 ? 0 : by;
+@@ -170,6 +171,13 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
+ 	const moved = { width: 0, height: 0 };
+ 	/** How often the screen's edge took a side that was let go short of it. */
+ 	const caught = { width: 0, height: 0 };
++	/**
++	 * A side that would end as near to the screen's edge as the edge itself catches (CAUGHT), and that a place short of
++	 * it holds instead: 810 of an iPad's 820 points asked for, the foot pulled back to 797 six times, until the drags ran
++	 * out (360x640 in Firefox, iPadOS 27.2, CI run 53256142926). No window of such a size can be had there either, so it is
++	 * given the screen's whole side, by a drag to the edge.
++	 */
++	const whole = { width: false, height: false };
+ 	/** Where drags towards the size asked for left the corner. */
+ 	const left: Record<Side, number[]> = { width: [], height: [] };
+ 	/** How often a side was moved on from a place that held it. */
+@@ -306,10 +314,14 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
+ 			continue;
+ 		}
+ 		const end = card[START[side]] + card[side];
+-		if (by > 0 && card[side] >= c.screen[side] - 1 && off(side) < -1 && -off(side) <= CAUGHT) caught[side]++;
++		if (by > 0 && card[side] >= c.screen[side] - 1 && off(side) < -1 && -off(side) <= CAUGHT) caught[side] = whole[side] ? 2 : caught[side] + 1;
+ 		// Twice at the same place short of the size: the place holds it, and the next turn moves the window on.
+ 		else if (straight && end < c.screen[side] - 1 && way(side)) {
+-			if (left[side].some((was) => Math.abs(was - end) <= HELD)) c.limits.places = { ...c.limits.places, [side]: [...places(side), end] };
++			if (left[side].some((was) => Math.abs(was - end) <= HELD)) {
++				c.limits.places = { ...c.limits.places, [side]: [...places(side), end] };
++				const size = card[side] + way(side);
++				if (c.screen[side] - size <= CAUGHT && !elsewhere(side, size)) whole[side] = true;
++			}
+ 			left[side].push(end);
+ 		}
+ 		// Well short of where the corner went, and where a limit may be: that is the limit. A side that came
+@@ -341,7 +353,8 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
+ 	const given = `${page.width}x${page.height}`;
+ 	if (!SIDES.every((side) => close(asked[side], page[side]) || at(side))) throw new DeviceFault(`iPadOS gave the window a ${given} viewport, not ${size}`);
+ 	const accepted = SIDES.filter((side) => !close(asked[side], page[side])).map((side) =>
+-		caught[side] > 1 ? `the screen's whole ${side}, ${card[side]} points, whose edge catches a corner so near` : off(side) < 0 ? `its ${side === 'width' ? 'narrowest' : 'lowest'} window, ${card[side]} points` : `the screen's whole ${side}, ${card[side]} points`
++		whole[side] ? `the screen's whole ${side}, ${card[side]} points, as a corner let go so near to its edge is pulled back`
++		: caught[side] > 1 ? `the screen's whole ${side}, ${card[side]} points, whose edge catches a corner so near` : off(side) < 0 ? `its ${side === 'width' ? 'narrowest' : 'lowest'} window, ${card[side]} points` : `the screen's whole ${side}, ${card[side]} points`
+ 	);
+ 	if (accepted.length) {
+ 		c.limits.nearest = { asked: size, card, page };
+-- 
+2.45.0.windows.1
+
