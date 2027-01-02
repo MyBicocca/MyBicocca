@@ -1,8 +1,8 @@
 diff --git a/web/apps/consumer/src/lib/ui/fixedInPlace.ts b/web/apps/consumer/src/lib/ui/fixedInPlace.ts
-index 4b93c0b..8a64de8 100644
+index 4b93c0b..5cdeb96 100644
 --- a/web/apps/consumer/src/lib/ui/fixedInPlace.ts
 +++ b/web/apps/consumer/src/lib/ui/fixedInPlace.ts
-@@ -3,28 +3,29 @@ const STEP_PX = 2;
+@@ -3,28 +3,30 @@ const STEP_PX = 2;
  
  /**
   * On an opened foldable and a tablet Firefox lays a page out as for a computer and zooms it to a field typed
@@ -38,11 +38,12 @@ index 4b93c0b..8a64de8 100644
  			frame = 0;
  			root.style.minBlockSize = '';
 -			before = 0;
-+			before = window.scrollY;
++			// Become shorter still meanwhile, it is taken back only now.
++			before = end;
  		});
  	};
  	const scrolled = () => {
-@@ -32,11 +33,13 @@ export function keepFixedInPlace(): () => void {
+@@ -32,11 +34,13 @@ export function keepFixedInPlace(): () => void {
  		const from = before;
  		before = window.scrollY;
  		const visible = window.visualViewport;
@@ -127,7 +128,7 @@ index df77579..89ac2d0 100644
  	inReach,
  	panFrom,
 diff --git a/web/compatibility/src/suite/areas/turning.ts b/web/compatibility/src/suite/areas/turning.ts
-index 201a69e..518b28e 100644
+index 201a69e..8121483 100644
 --- a/web/compatibility/src/suite/areas/turning.ts
 +++ b/web/compatibility/src/suite/areas/turning.ts
 @@ -62,6 +62,55 @@ const hasNoFullScreen = (target: Target) => target.kind === 'android' && target.
@@ -167,7 +168,7 @@ index 201a69e..518b28e 100644
 +		const kinds = ['scroll', 'layer', 'hidden', 'bar'];
 +		for (let round = 1; round <= 14; round++)
 +			try {
-+				await openLayer(d, c.site, layerNamed('coffeecapp-delete'));
++				await openLayer(d, c.site, layerNamed(round % 3 ? 'coffeecapp-delete' : 'coffeecapp-unlink'));
 +				await delay(900);
 +				if (Math.abs((await look(`${round} opened`)) ?? 0) <= 3) continue;
 +				await delay(5000);
