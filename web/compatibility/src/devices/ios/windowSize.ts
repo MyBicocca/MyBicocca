@@ -76,6 +76,13 @@ const CAUGHT = 20;
 const EDGE = 20;
 
 /**
+ * In the screen's upper left corner the left edge keeps a window that is moved sideways by less: 48, 76, 100 and 120
+ * points did nothing, 150 took it away (iPadOS 27.2, Safari and Firefox, lab runs 53309615758 and 53313267420). Down it
+ * goes by any way.
+ */
+const CORNER = 150;
+
+/**
  * How far a side is to end from every place known to hold it, for the place not to have it: iPadOS 26.5
  * stops a window's foot above the Dock, at 1057, whether it is let go at 1039, 1070, 1072 or 1077 (390x844
  * asked, ten drags), and stopped it at 949 too.
@@ -202,10 +209,15 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
 	let drifts = false;
 	/** The width of the window whose height was dragged last: how a height goes changes with it. */
 	let measured: number | undefined;
+	/** The window as it was to be moved by hand and did not go: of another width or elsewhere it may. */
+	let stuck: Card | undefined;
 	/** The window moved: the page may have another height there, and no side is on its way back any more. */
 	const move = async (dx: number, dy: number) => {
+		const { x, y } = card;
 		card = await c.move(dx, dy);
 		await read();
+		// Not moved: nothing is learned of it, and it is not asked for again.
+		if (Math.abs(card.x - x) <= 1 && Math.abs(card.y - y) <= 1) return void (stuck = card);
 		for (const side of SIDES) {
 			delete goal[side];
 			delete rested[side];
@@ -220,7 +232,9 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
 	 * with one 1108 high moved to 112, and none could be dragged any more (iPadOS 26.5, 26 Dec 2026).
 	 */
 	const elsewhere = (side: Side, size: number) => {
+		if (stuck && stuck.x === card.x && stuck.y === card.y && stuck.width === card.width) return 0;
 		const at = card[START[side]];
+		const least = side === 'width' && card.x < 1 && card.y < 1 ? CORNER : SHORT;
 		let best = 0;
 		let most = CLEAR - 1;
 		// The screen's own start last: the bars take more there.
@@ -228,7 +242,7 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
 			if (start && start + size > c.screen[side] - EDGE) break;
 			const by = start - at;
 			const room = Math.min(2 * CLEAR, clear(side, start + size)) - (start < SHORT ? CLEAR : 0);
-			if (Math.abs(by) >= SHORT && (room > most || (room === most && Math.abs(by) < Math.abs(best)))) [best, most] = [by, room];
+			if (Math.abs(by) >= least && (room > most || (room === most && Math.abs(by) < Math.abs(best)))) [best, most] = [by, room];
 		}
 		return best;
 	};
@@ -343,7 +357,10 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
 		}
 	}
 	const hidden = { x: Math.max(0, -card.x), y: Math.max(0, -card.y) };
-	if (hidden.x > 1 || hidden.y > 1) card = await c.move(hidden.x, hidden.y);
+	if (hidden.x > 1 || hidden.y > 1) {
+		card = await c.move(hidden.x, hidden.y);
+		if (card.x < -1 || card.y < -1) console.log(`The window stands ${Math.max(0, -card.x)} points off the screen at the left and ${Math.max(0, -card.y)} at the top, and did not go back onto it`);
+	}
 	await read();
 	const at = (side: Side) => {
 		if (caught[side] > 1) return true;

@@ -310,6 +310,45 @@ test('a corner held above the Dock: the window is moved on and gets its size', a
 	assert.ok(drags.length <= 7, JSON.stringify(drags));
 });
 
+test("in the screen's upper left corner a window is not asked to go sideways by less than takes it away", async () => {
+	// A place that holds its right side, as the Dock does a foot.
+	const at = async (y: number) => {
+		const limits: Limits = { places: { width: [700] } };
+		const { corner, moves } = ipad({ width: 375, height: 486 }, limits, { x: 0, y, width: 500, height: 600 });
+		await sizeWindow(corner, { width: 690, height: 400 }).catch(() => {});
+		return moves.filter(([dx]) => dx);
+	};
+	const corner = await at(0);
+	assert.ok(corner.every(([dx]) => Math.abs(dx) >= 150), JSON.stringify(corner));
+	const lower = await at(40);
+	assert.ok(lower.length > 0 && lower.some(([dx]) => Math.abs(dx) < 150), JSON.stringify(lower));
+	// Down it goes by any way from there.
+	const { corner: top, moves } = ipad({ width: 375, height: 486 }, { places: { height: [800] } }, { x: 0, y: 0, width: 600, height: 600 });
+	await sizeWindow(top, { width: 600, height: 690 }).catch(() => {});
+	assert.ok(moves.some(([dx, dy]) => !dx && dy > 0 && dy < 150), JSON.stringify(moves));
+});
+
+test('a window left off the screen that does not go back onto it is told of', async (t) => {
+	const log = t.mock.method(console, 'log', () => {});
+	const card: Card = { x: -30, y: 0, width: 400, height: 600 };
+	const corner: Corner = { card: async () => card, page: async () => ({ width: 400, height: 430 }), drag: async () => card, move: async () => card, wait: async () => {}, closeSide: async () => {}, screen: SCREEN, pointsPerCss: 1, limits: {} };
+	assert.deepEqual(await sizeWindow(corner, { width: 400, height: 430 }), { width: 400, height: 430 });
+	assert.match(String(log.mock.calls[0]?.arguments[0]), /stands 30 points off the screen at the left and 0 at the top, and did not go back/);
+});
+
+test('a window that does not go when it is moved by hand is not asked to again', async () => {
+	const { corner, now } = ipad({ width: 375, height: 486 }, {}, { x: 0, y: 32, width: 390, height: 500 }, { dock: 1057 });
+	let asked = 0;
+	await sizeWindow({ ...corner, move: async () => (asked++, now()) }, { width: 390, height: 863 }).catch(() => {});
+	assert.equal(asked, 1);
+	// Wider than it was then, it is asked again: it may be held elsewhere.
+	const limits: Limits = { places: { width: [700], height: [978] } };
+	const both = ipad({ width: 375, height: 486 }, limits, { x: 0, y: 40, width: 500, height: 600 });
+	const widths: number[] = [];
+	await sizeWindow({ ...both.corner, move: async () => (widths.push(both.now().width), both.now()) }, { width: 690, height: 850 }).catch(() => {});
+	assert.ok(new Set(widths).size === widths.length && widths.length > 1, JSON.stringify(widths));
+});
+
 test("held at one place while another is near: moved to where neither has it", async () => {
 	// iPad on 26.5: held at 949, 80 lower the size needs a foot at 1036, and the Dock had it at 1057 each time.
 	const { corner, moves, now } = ipad({ width: 375, height: 486 }, {}, { x: 207, y: 127, width: 375, height: 822 }, { dock: 1057, also: 949, reach: 21 });
