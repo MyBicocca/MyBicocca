@@ -63,6 +63,8 @@ export class Press {
 	#redraws = 0;
 	/** Whether the press under way has already moved a zoomed page to show its control (`#panTo`). */
 	#panned = false;
+	/** Whether the press under way has sought its control again, with no mark of it seen (`#scrolledAway`). */
+	#soughtAgain = false;
 	/** How often such a set was also painted over (`repaintOver`), the browser having left them unpainted. */
 	#paintedOver = 0;
 
@@ -331,6 +333,7 @@ export class Press {
 			// is hidden.
 			const now = await this.#d.call('target', []);
 			if (!retried && leftItsPlace(before.rect, now?.rect) && (await this.#stillAgain())) return this.#prove(what, true, lifted, resized);
+			if (markers.kind === 'missing' && !thrownBack && (await this.#scrolledAway(name, what, before))) return this.#prove(what, retried, lifted, resized);
 			// A page thrown back under a control (`#proven`) can leave it half under the toolbar: some of its
 			// marks show, and the page says a moment later that it stands elsewhere.
 			const still = frozen === undefined ? '' : `; the screen showed the same picture for ${Math.round(frozen / 1000)} s while the marks were up`;
@@ -402,12 +405,35 @@ export class Press {
 		);
 	}
 
+	/**
+	 * Whether a control no mark of which was seen had been scrolled away from where it was found, before its marks: then
+	 * it is somewhere else once it is sought again, and worth another look; once a press. One hidden in its place comes
+	 * to the same place again, and fails. In CI run 53256142926 it was scrolled by Firefox (the page 171 px back, "Elimina
+	 * account", android-33-phone-firefox-2), by the app (to the folder in the page's address, past a course's first
+	 * slide, android-31-tablet-firefox-2), and by nobody known (the calendars' list, "Condividi" 558 px above the
+	 * window, android-34-foldable-firefox-3). Counted over a run by its warning.
+	 */
+	async #scrolledAway(name: string, what: { css: string; text?: string }, marked: Placed): Promise<boolean> {
+		if (this.#app?.engine !== 'gecko' || this.#soughtAgain) return false;
+		this.#soughtAgain = true;
+		await this.#stillAgain();
+		const stood = await this.#d.call('target', []);
+		if (!stood || (await this.#d.call('seek', [what])) !== 'found') return false;
+		const now = await this.#d.call('target', []);
+		if (!now || !leftItsPlace(stood.rect, now.rect)) return false;
+		const line = `${name}: scrolled away before its marks (${standing(marked)}); sought once more (${standing(now)})`;
+		console.log(`::warning title=Control scrolled away::${this.info.browser}: ${line}`);
+		this.#notes.actionNotes.push(line);
+		return true;
+	}
+
 	/** Where to press; in Firefox at a page's end, once more after a finger's scroll (fingerScroll.ts). */
 	async #proven(what: { css: string; text?: string }): Promise<Point> {
 		this.#keyboardAway = false;
 		this.#redrawn = false;
 		await this.#d.typing.previewAway();
 		this.#panned = false;
+		this.#soughtAgain = false;
 		// Each press's own: what an earlier one found cannot speak for it.
 		this.#barOverLayer = await this.#d.scroll.barOffPage(describeControl(what));
 		return provenAfterScroll({

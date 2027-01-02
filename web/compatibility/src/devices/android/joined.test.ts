@@ -364,6 +364,30 @@ test("a control with no mark on the screen gets a finger's scroll where Firefox 
 	}
 });
 
+test('a control no mark of which is seen is sought once more, and looked for again only where that moves it', async () => {
+	// [how often it is scrolled away after it was found, whether it is pressed in the end]
+	for (const [times, pressed] of [[0, false], [1, true], [9, false]] as const) {
+		const { device, state, page } = await firefox('162.0.1');
+		const target = page.target as () => { rect: object };
+		let [away, left, seeks] = [false, times, 0];
+		page.seek = () => ((away = false), seeks++, 'found');
+		// Scrolled on between the seek and the marks: the page tells of the new place alone.
+		page.target = () => {
+			const at = target();
+			return away ? { ...at, rect: { ...at.rect, y: 20 } } : at;
+		};
+		page.onePlaceStill = () => (left-- > 0 && (away = true), null);
+		android.picture = () => picture(state.painted && !away && times > 0, false);
+		const press = device.press(BUTTON);
+		if (pressed) await press;
+		else await assert.rejects(press, /no marker on the 400×800 screen/);
+		const notes = device.actionNotes!().filter((note) => note.includes('scrolled away before its marks'));
+		assert.equal(notes.length, times ? 1 : 0, `${times}: ${notes.join(' | ')}`);
+		assert.equal(seeks, times ? 3 : 2);
+		await device.close();
+	}
+});
+
 test("a new tab is told from a page of the browser's own by the socket the browser was found on", async () => {
 	const { state } = phone('com.opera.browser', '105.1.5290.92006');
 	appium.contexts = ['NATIVE_APP', 'WEBVIEW_com.opera.browser'];
