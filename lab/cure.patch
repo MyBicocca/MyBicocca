@@ -1,92 +1,125 @@
-diff --git a/web/compatibility/src/devices/android/input/press.ts b/web/compatibility/src/devices/android/input/press.ts
-index 43214cb..aa4f3ea 100644
---- a/web/compatibility/src/devices/android/input/press.ts
-+++ b/web/compatibility/src/devices/android/input/press.ts
-@@ -63,6 +63,8 @@ export class Press {
- 	#redraws = 0;
- 	/** Whether the press under way has already moved a zoomed page to show its control (`#panTo`). */
- 	#panned = false;
-+	/** Whether the press under way has sought its control again, with no mark of it seen (`#scrolledAway`). */
-+	#soughtAgain = false;
- 	/** How often such a set was also painted over (`repaintOver`), the browser having left them unpainted. */
- 	#paintedOver = 0;
+diff --git a/web/compatibility/src/page/firefoxPlace.ts b/web/compatibility/src/page/firefoxPlace.ts
+index 3fb9774..a192d9d 100644
+--- a/web/compatibility/src/page/firefoxPlace.ts
++++ b/web/compatibility/src/page/firefoxPlace.ts
+@@ -19,6 +19,39 @@ export function onePlace(): { scrollY: number; pageTop: number } | null {
+ 	return was;
+ }
  
-@@ -331,6 +333,7 @@ export class Press {
- 			// is hidden.
- 			const now = await this.#d.call('target', []);
- 			if (!retried && leftItsPlace(before.rect, now?.rect) && (await this.#stillAgain())) return this.#prove(what, true, lifted, resized);
-+			if (markers.kind === 'missing' && !thrownBack && (await this.#scrolledAway(name, what, before))) return this.#prove(what, retried, lifted, resized);
- 			// A page thrown back under a control (`#proven`) can leave it half under the toolbar: some of its
- 			// marks show, and the page says a moment later that it stands elsewhere.
- 			const still = frozen === undefined ? '' : `; the screen showed the same picture for ${Math.round(frozen / 1000)} s while the marks were up`;
-@@ -402,12 +405,35 @@ export class Press {
- 		);
- 	}
- 
-+	/**
-+	 * Whether a control no mark of which was seen had been scrolled away from where it was found, before its marks: then
-+	 * it is somewhere else once it is sought again, and worth another look; once a press. One hidden in its place comes
-+	 * to the same place again, and fails. In CI run 53256142926 it was scrolled by Firefox (the page 171 px back, "Elimina
-+	 * account", android-33-phone-firefox-2), by the app (to the folder in the page's address, past a course's first
-+	 * slide, android-31-tablet-firefox-2), and by nobody known (the calendars' list, "Condividi" 558 px above the
-+	 * window, android-34-foldable-firefox-3). Counted over a run by its warning.
-+	 */
-+	async #scrolledAway(name: string, what: { css: string; text?: string }, marked: Placed): Promise<boolean> {
-+		if (this.#app?.engine !== 'gecko' || this.#soughtAgain) return false;
-+		this.#soughtAgain = true;
-+		await this.#stillAgain();
-+		const stood = await this.#d.call('target', []);
-+		if (!stood || (await this.#d.call('seek', [what])) !== 'found') return false;
-+		const now = await this.#d.call('target', []);
-+		if (!now || !leftItsPlace(stood.rect, now.rect)) return false;
-+		const line = `${name}: scrolled away before its marks (${standing(marked)}); sought once more (${standing(now)})`;
-+		console.log(`::warning title=Control scrolled away::${this.info.browser}: ${line}`);
-+		this.#notes.actionNotes.push(line);
-+		return true;
++/** For a lab: what a page could do by itself to have Firefox draw a dialog where it is. */
++export async function labNudge(how: string): Promise<string> {
++	const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
++	const root = document.documentElement;
++	const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
++	const from = scrollY;
++	if (how === 'scroll') {
++		const by = from > 2 ? -2 : 2;
++		scrollTo({ top: from + by, behavior: 'instant' });
++		await frame();
++		scrollTo({ top: from, behavior: 'instant' });
++	} else if (how === 'layer') {
++		dialog.style.willChange = 'transform';
++		await frame();
++		dialog.style.willChange = '';
++	} else if (how === 'hidden') {
++		dialog.style.display = 'none';
++		await frame();
++		dialog.style.display = '';
++	} else if (how === 'bar') {
++		// Longer than the window for a moment: Firefox looks anew whether its bar may fold.
++		root.style.minBlockSize = '200lvh';
++		await frame();
++		scrollTo({ top: from + 120, behavior: 'instant' });
++		await frame();
++		scrollTo({ top: from, behavior: 'instant' });
++		await frame();
++		root.style.minBlockSize = '';
 +	}
++	await frame();
++	return how + ', scrolled ' + Math.round(from) + ' to ' + Math.round(scrollY);
++}
 +
- 	/** Where to press; in Firefox at a page's end, once more after a finger's scroll (fingerScroll.ts). */
- 	async #proven(what: { css: string; text?: string }): Promise<Point> {
- 		this.#keyboardAway = false;
- 		this.#redrawn = false;
- 		await this.#d.typing.previewAway();
- 		this.#panned = false;
-+		this.#soughtAgain = false;
- 		// Each press's own: what an earlier one found cannot speak for it.
- 		this.#barOverLayer = await this.#d.scroll.barOffPage(describeControl(what));
- 		return provenAfterScroll({
-diff --git a/web/compatibility/src/devices/android/joined.test.ts b/web/compatibility/src/devices/android/joined.test.ts
-index 44df717..b012fa9 100644
---- a/web/compatibility/src/devices/android/joined.test.ts
-+++ b/web/compatibility/src/devices/android/joined.test.ts
-@@ -364,6 +364,30 @@ test("a control with no mark on the screen gets a finger's scroll where Firefox
- 	}
- });
+ /** How long the page's place must stay the same: Firefox corrected it up to 572 ms after a script's scroll. */
+ const PLACE_STILL = 800;
  
-+test('a control no mark of which is seen is sought once more, and looked for again only where that moves it', async () => {
-+	// [how often it is scrolled away after it was found, whether it is pressed in the end]
-+	for (const [times, pressed] of [[0, false], [1, true], [9, false]] as const) {
-+		const { device, state, page } = await firefox('162.0.1');
-+		const target = page.target as () => { rect: object };
-+		let [away, left, seeks] = [false, times, 0];
-+		page.seek = () => ((away = false), seeks++, 'found');
-+		// Scrolled on between the seek and the marks: the page tells of the new place alone.
-+		page.target = () => {
-+			const at = target();
-+			return away ? { ...at, rect: { ...at.rect, y: 20 } } : at;
+diff --git a/web/compatibility/src/page/index.ts b/web/compatibility/src/page/index.ts
+index 92d1a0f..9390aaf 100644
+--- a/web/compatibility/src/page/index.ts
++++ b/web/compatibility/src/page/index.ts
+@@ -34,7 +34,7 @@ import { aimed, erase, paint, repaintOver, target } from './marks.ts';
+ import { fillWindow, inReach, liftFromBottom, panFrom, seek, unseen } from './seek.ts';
+ import { holdToast, keepToast, letToastGo, toastOver } from './toasts.ts';
+ import { endAsLeft } from './ending.ts';
+-import { onePlace, onePlaceStill } from './firefoxPlace.ts';
++import { labNudge, onePlace, onePlaceStill } from './firefoxPlace.ts';
+ import { historyMoves } from './history.ts';
+ import { pressArm, pressSeen, sinceScroll } from './press.ts';
+ import { layoutShift, layoutShiftReset } from './shift.ts';
+@@ -63,6 +63,7 @@ export const api = {
+ 	liftFromBottom,
+ 	onePlace,
+ 	onePlaceStill,
++	labNudge,
+ 	endAsLeft,
+ 	inReach,
+ 	panFrom,
+diff --git a/web/compatibility/src/suite/areas/turning.ts b/web/compatibility/src/suite/areas/turning.ts
+index 5905609..7dadb18 100644
+--- a/web/compatibility/src/suite/areas/turning.ts
++++ b/web/compatibility/src/suite/areas/turning.ts
+@@ -62,6 +62,55 @@ const hasNoFullScreen = (target: Target) => target.kind === 'android' && target.
+ area(() => {
+ 	// On a phone, turned, the message covers the dialog (suite/upright.ts); turned back, the dialog must be as
+ 	// it was all the same, though the message changed the page's width and what it showed meanwhile.
++	scenario('lab dialog over a page', async (_t, c) => {
++		const d = c.device;
++		const { PNG } = await import('pngjs');
++		const { writeFile } = await import('node:fs/promises');
++		const { layerNamed, openLayer } = await import('../layers.ts');
++		const look = async (name: string) => {
++			const seen = await d.call('viewport', [], { again: true });
++			const places = await d.call('dialogPlaces', [], { again: true });
++			const bars = await d.bars!.measure();
++			const shot = await d.screenshot('screen');
++			const { width, height, data } = PNG.sync.read(shot);
++			const ratio = seen.devicePixelRatio;
++			const at = await d.call('standing', [], { again: true });
++			const box = at.over[0];
++			if (!box || !at.dialog) return console.log(`LAB ${name}: no dialog`);
++			const scale = ratio * seen.visual.scale;
++			const x = Math.round((box.left + (box.right - box.left) * 0.3 - seen.visual.offsetLeft) * scale);
++			let top = -1;
++			for (let y = bars.top, run = 0; y < height && top < 0; y++) {
++				const i = (y * width + x) * 4;
++				run = data[i]! > 250 && data[i + 1]! > 250 && data[i + 2]! > 250 ? run + 1 : 0;
++				if (run === 60) top = y - 59;
++			}
++			const drawn = (top - bars.top) / scale;
++			const told = box.top - seen.visual.offsetTop;
++			const off = Math.round((drawn - told) * 10) / 10;
++			console.log(`LAB ${name}: drawn ${drawn.toFixed(1)}, the page has it at ${told.toFixed(1)}, ${off} px lower; window ${seen.innerWidth}x${seen.innerHeight}, visible ${Math.round(seen.visual.width)}x${Math.round(seen.visual.height)}@${Math.round(seen.visual.offsetTop)}, scale ${seen.visual.scale.toFixed(2)}, scrolled ${Math.round(seen.scrollY)}, bars ${bars.top}/${bars.bottom}, parts ${places.parts.length}`);
++			if (Math.abs(off) > 3) await writeFile(`${c.results}/lab-${name.replaceAll(/[^a-z0-9]+/gi, '-')}.png`, shot);
++			return off;
 +		};
-+		page.onePlaceStill = () => (left-- > 0 && (away = true), null);
-+		android.picture = () => picture(state.painted && !away && times > 0, false);
-+		const press = device.press(BUTTON);
-+		if (pressed) await press;
-+		else await assert.rejects(press, /no marker on the 400×800 screen/);
-+		const notes = device.actionNotes!().filter((note) => note.includes('scrolled away before its marks'));
-+		assert.equal(notes.length, times ? 1 : 0, `${times}: ${notes.join(' | ')}`);
-+		assert.equal(seeks, times ? 3 : 2);
-+		await device.close();
-+	}
-+});
++		const kinds = ['scroll', 'layer', 'hidden', 'bar'];
++		for (let round = 1; round <= 14; round++)
++			try {
++				await openLayer(d, c.site, layerNamed('coffeecapp-delete'));
++				await delay(900);
++				if (Math.abs((await look(`${round} opened`)) ?? 0) <= 3) continue;
++				await delay(5000);
++				if (Math.abs((await look(`${round} after 6 s`)) ?? 0) <= 3) continue;
++				for (let i = 0; i < kinds.length; i++) {
++					const how = kinds[(i + round) % kinds.length]!;
++					const said = await d.call('labNudge', [how]);
++					await delay(700);
++					if (Math.abs((await look(`${round} ${said}`)) ?? 0) <= 3) break;
++				}
++			} catch (error) {
++				console.log(`LAB ${round} failed ${String(error).slice(0, 300)}`);
++			}
++	}, { timeout: 60 * 60_000 });
 +
- test("a new tab is told from a page of the browser's own by the socket the browser was found on", async () => {
- 	const { state } = phone('com.opera.browser', '105.1.5290.92006');
- 	appium.contexts = ['NATIVE_APP', 'WEBVIEW_com.opera.browser'];
+ 	scenario('dialog after turning twice', async (t, c) => {
+ 		const d = c.device;
+ 		const upright = staysUpright(c.target, c.screen);
