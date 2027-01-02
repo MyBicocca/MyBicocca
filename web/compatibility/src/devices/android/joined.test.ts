@@ -403,6 +403,22 @@ test("a new tab is told from a page of the browser's own by the socket the brows
 	await device.close();
 });
 
+test('a start that finds the driver on a page in no tab goes on in the tab', async () => {
+	const { state } = phone('com.opera.browser', '105.1.5290.92006');
+	appium.contexts = ['NATIVE_APP', 'WEBVIEW_com.opera.browser'];
+	android.devtools = () => [{ type: 'page', id: '7' }, { type: 'page', id: 'tab-1' }];
+	// The tab is among the driver's handles only when they are asked for again.
+	let asks = 0;
+	Object.defineProperty(state, 'handles', { configurable: true, get: () => (++asks > 1 ? ['tab-1', 'tab-2'] : ['tab-1']) });
+	const device = await start(target({ browser: 'opera' }));
+	assert.equal(asked.findLast((said) => said.includes('POST /window ')), 'session  POST /window {"handle":"tab-2"}');
+	assert.ok(device.startNotes!().some((note) => note.includes('keeps in no tab: it went to the tab')));
+	await device.close();
+	// None at all: a browser that cannot be driven, said in those words.
+	Object.defineProperty(state, 'handles', { configurable: true, get: () => ['tab-1'] });
+	await assert.rejects(start(target({ browser: 'opera' })), /keeps in no tab, and no tab is among its handles/);
+});
+
 test('a tab the page opens by its own click is looked for from that click on', async () => {
 	const { device, through } = await firefox('162.0.1');
 	await device.press(BUTTON);
