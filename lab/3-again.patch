@@ -1,0 +1,8 @@
+diff --git a/web/compatibility/src/suite/areas/dialogs.ts b/web/compatibility/src/suite/areas/dialogs.ts
+--- a/web/compatibility/src/suite/areas/dialogs.ts
++++ b/web/compatibility/src/suite/areas/dialogs.ts
+@@ -49,3 +49,3 @@
+ area(() => {
+-	scenario('dialog at every usual size and zoom', async (t, c) => {
++	for (let n = 0; n < 3; n++) scenario(n ? `lab sizes ${n}` : 'dialog at every usual size and zoom', async (t, c) => {
+ 		const d = c.device;
