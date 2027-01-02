@@ -4,14 +4,14 @@ Subject: [PATCH] Compatibility: a window at the screen's top is held beside
 
 On iPadOS 27.2 a window at the screen's top did not move when its middle lay on the status bar's words, and the app's menu opened under the finger: a drag chose Firefox's settings in it, which then lay over the page, and "Hide" another time. It is now held right of the words, or left where it stands. From the screen's upper left corner it is not moved sideways by less than 150 points, which the edge takes back, and one that did not go is not asked to again.
 ---
- web/compatibility/src/devices/ios/ui.test.ts  | 16 ++++++++++++-
- web/compatibility/src/devices/ios/ui.ts       | 23 +++++++++++++++++--
- .../src/devices/ios/windowSize.test.ts        | 21 +++++++++++++++++
- .../src/devices/ios/windowSize.ts             | 16 ++++++++++++-
- 4 files changed, 72 insertions(+), 4 deletions(-)
+ web/compatibility/src/devices/ios/ui.test.ts  | 16 +++++++-
+ web/compatibility/src/devices/ios/ui.ts       | 26 ++++++++++++-
+ .../src/devices/ios/windowSize.test.ts        | 39 +++++++++++++++++++
+ .../src/devices/ios/windowSize.ts             | 21 +++++++++-
+ 4 files changed, 97 insertions(+), 5 deletions(-)
 
 diff --git a/web/compatibility/src/devices/ios/ui.test.ts b/web/compatibility/src/devices/ios/ui.test.ts
-index 82c8b65c6..798903b8e 100644
+index 82c8b65c6..3e8331971 100644
 --- a/web/compatibility/src/devices/ios/ui.test.ts
 +++ b/web/compatibility/src/devices/ios/ui.test.ts
 @@ -5,7 +5,7 @@ import '../../jumpingClock.ts';
@@ -33,9 +33,9 @@ index 82c8b65c6..798903b8e 100644
 +	assert.deepEqual(gripOf({ x: 0, y: 0, width: 1024, height: 600 }), { x: 512, y: 4 });
 +	assert.deepEqual(gripOf({ x: 250, y: 0, width: 640, height: 600 }), { x: 570, y: 4 });
 +	// Its middle on the words: past them, and never at its side, which would make it wider.
-+	assert.deepEqual(gripOf({ x: 0, y: 0, width: 640, height: 600 }), { x: 360, y: 4 });
-+	assert.deepEqual(gripOf({ x: 0, y: 0, width: 420, height: 600 }), { x: 360, y: 4 });
-+	assert.equal(gripOf({ x: 0, y: 0, width: 419, height: 600 }), undefined);
++	assert.deepEqual(gripOf({ x: 0, y: 0, width: 640, height: 600 }), { x: 400, y: 4 });
++	assert.deepEqual(gripOf({ x: 0, y: 0, width: 460, height: 600 }), { x: 400, y: 4 });
++	assert.equal(gripOf({ x: 0, y: 0, width: 459, height: 600 }), undefined);
 +	const narrow = springboard(1, () => false, { grabber: { x: 370, y: 580, width: 40, height: 40 }, card: { x: 0, y: 0, width: 390, height: 600 } });
 +	assert.deepEqual(await moveWindow(narrow.ui, 0, 100, UPRIGHT), { x: 0, y: 0, width: 390, height: 600 });
 +	assert.deepEqual(narrow.drags, [], 'no finger on the words');
@@ -45,16 +45,19 @@ index 82c8b65c6..798903b8e 100644
  	await assert.rejects(resizeWindow(springboard(2).ui, -100, -100, UPRIGHT), /changed the browser's windows from 1 to 2/);
  });
 diff --git a/web/compatibility/src/devices/ios/ui.ts b/web/compatibility/src/devices/ios/ui.ts
-index e0f2e0d9c..e1dcfa508 100644
+index e0f2e0d9c..71766a4b4 100644
 --- a/web/compatibility/src/devices/ios/ui.ts
 +++ b/web/compatibility/src/devices/ios/ui.ts
-@@ -1037,12 +1037,31 @@ export async function shutSidebar(ui: Native) {
+@@ -1037,12 +1037,34 @@ export async function shutSidebar(ui: Native) {
  	await untilSeen(async () => !(await displayed(ui, SIDEBAR_OPEN)).length || undefined, { limit: 5000, every: 250, late: () => new DeviceFault("Safari's sidebar did not shut for its button") });
  }
  
 -/** Drags the browser's window by the strip above its bar, clear of the buttons in it, and gives where it is. */
-+/** How high the status bar is, and where its words at the left end: the app gone back to, the time, the date, the app's name. */
-+const STATUS_BAR = { height: 24, words: 360 };
++/**
++ * How high the status bar is, and where its words at the left end at the latest: the app gone back to, the time, the date,
++ * the app's name. Firefox's ended at 340 with "Settings" before them, at 1:34 PM on Sat Jan 2; a longer day takes more.
++ */
++const STATUS_BAR = { height: 24, words: 400 };
 +/** How near to its side a window is made wider by a drag, and not moved: 40 points were, in Firefox on iPadOS 27.2. */
 +const SIDE = 60;
 +
@@ -83,10 +86,10 @@ index e0f2e0d9c..e1dcfa508 100644
  		await delay(1200);
  	} finally {
 diff --git a/web/compatibility/src/devices/ios/windowSize.test.ts b/web/compatibility/src/devices/ios/windowSize.test.ts
-index 665e45061..6929e03f9 100644
+index 665e45061..a58d2248f 100644
 --- a/web/compatibility/src/devices/ios/windowSize.test.ts
 +++ b/web/compatibility/src/devices/ios/windowSize.test.ts
-@@ -310,6 +310,27 @@ test('a corner held above the Dock: the window is moved on and gets its size', a
+@@ -310,6 +310,45 @@ test('a corner held above the Dock: the window is moved on and gets its size', a
  	assert.ok(drags.length <= 7, JSON.stringify(drags));
  });
  
@@ -102,6 +105,18 @@ index 665e45061..6929e03f9 100644
 +	assert.ok(corner.every(([dx]) => Math.abs(dx) >= 150), JSON.stringify(corner));
 +	const lower = await at(40);
 +	assert.ok(lower.length > 0 && lower.some(([dx]) => Math.abs(dx) < 150), JSON.stringify(lower));
++	// Down it goes by any way from there.
++	const { corner: top, moves } = ipad({ width: 375, height: 486 }, { places: { height: [800] } }, { x: 0, y: 0, width: 600, height: 600 });
++	await sizeWindow(top, { width: 600, height: 690 }).catch(() => {});
++	assert.ok(moves.some(([dx, dy]) => !dx && dy > 0 && dy < 150), JSON.stringify(moves));
++});
++
++test('a window left off the screen that does not go back onto it is told of', async (t) => {
++	const log = t.mock.method(console, 'log', () => {});
++	const card: Card = { x: -30, y: 0, width: 400, height: 600 };
++	const corner: Corner = { card: async () => card, page: async () => ({ width: 400, height: 430 }), drag: async () => card, move: async () => card, wait: async () => {}, closeSide: async () => {}, screen: SCREEN, pointsPerCss: 1, limits: {} };
++	assert.deepEqual(await sizeWindow(corner, { width: 400, height: 430 }), { width: 400, height: 430 });
++	assert.match(String(log.mock.calls[0]?.arguments[0]), /stands 30 points off the screen at the left and 0 at the top, and did not go back/);
 +});
 +
 +test('a window that does not go when it is moved by hand is not asked to again', async () => {
@@ -109,13 +124,19 @@ index 665e45061..6929e03f9 100644
 +	let asked = 0;
 +	await sizeWindow({ ...corner, move: async () => (asked++, now()) }, { width: 390, height: 863 }).catch(() => {});
 +	assert.equal(asked, 1);
++	// Wider than it was then, it is asked again: it may be held elsewhere.
++	const limits: Limits = { places: { width: [700], height: [978] } };
++	const both = ipad({ width: 375, height: 486 }, limits, { x: 0, y: 40, width: 500, height: 600 });
++	const widths: number[] = [];
++	await sizeWindow({ ...both.corner, move: async () => (widths.push(both.now().width), both.now()) }, { width: 690, height: 850 }).catch(() => {});
++	assert.ok(new Set(widths).size === widths.length && widths.length > 1, JSON.stringify(widths));
 +});
 +
  test("held at one place while another is near: moved to where neither has it", async () => {
  	// iPad on 26.5: held at 949, 80 lower the size needs a foot at 1036, and the Dock had it at 1057 each time.
  	const { corner, moves, now } = ipad({ width: 375, height: 486 }, {}, { x: 207, y: 127, width: 375, height: 822 }, { dock: 1057, also: 949, reach: 21 });
 diff --git a/web/compatibility/src/devices/ios/windowSize.ts b/web/compatibility/src/devices/ios/windowSize.ts
-index 86bf9162c..b9c680230 100644
+index 86bf9162c..f237edb0c 100644
 --- a/web/compatibility/src/devices/ios/windowSize.ts
 +++ b/web/compatibility/src/devices/ios/windowSize.ts
 @@ -75,6 +75,13 @@ const CAUGHT = 20;
@@ -136,15 +157,15 @@ index 86bf9162c..b9c680230 100644
  	let drifts = false;
  	/** The width of the window whose height was dragged last: how a height goes changes with it. */
  	let measured: number | undefined;
-+	/** Whether the window was to be moved by hand and did not go. */
-+	let stays = false;
++	/** The window as it was to be moved by hand and did not go: of another width or elsewhere it may. */
++	let stuck: Card | undefined;
  	/** The window moved: the page may have another height there, and no side is on its way back any more. */
  	const move = async (dx: number, dy: number) => {
 +		const { x, y } = card;
  		card = await c.move(dx, dy);
  		await read();
 +		// Not moved: nothing is learned of it, and it is not asked for again.
-+		if (Math.abs(card.x - x) <= 1 && Math.abs(card.y - y) <= 1) return void (stays = true);
++		if (Math.abs(card.x - x) <= 1 && Math.abs(card.y - y) <= 1) return void (stuck = card);
  		for (const side of SIDES) {
  			delete goal[side];
  			delete rested[side];
@@ -152,7 +173,7 @@ index 86bf9162c..b9c680230 100644
  	 * with one 1108 high moved to 112, and none could be dragged any more (iPadOS 26.5, 26 Dec 2026).
  	 */
  	const elsewhere = (side: Side, size: number) => {
-+		if (stays) return 0;
++		if (stuck && stuck.x === card.x && stuck.y === card.y && stuck.width === card.width) return 0;
  		const at = card[START[side]];
 +		const least = side === 'width' && card.x < 1 && card.y < 1 ? CORNER : SHORT;
  		let best = 0;
@@ -167,6 +188,18 @@ index 86bf9162c..b9c680230 100644
  		}
  		return best;
  	};
+@@ -343,7 +357,10 @@ export async function sizeWindow(c: Corner, asked: Size): Promise<Size> {
+ 		}
+ 	}
+ 	const hidden = { x: Math.max(0, -card.x), y: Math.max(0, -card.y) };
+-	if (hidden.x > 1 || hidden.y > 1) card = await c.move(hidden.x, hidden.y);
++	if (hidden.x > 1 || hidden.y > 1) {
++		card = await c.move(hidden.x, hidden.y);
++		if (card.x < -1 || card.y < -1) console.log(`The window stands ${Math.max(0, -card.x)} points off the screen at the left and ${Math.max(0, -card.y)} at the top, and did not go back onto it`);
++	}
+ 	await read();
+ 	const at = (side: Side) => {
+ 		if (caught[side] > 1) return true;
 -- 
 2.45.0.windows.1
 
