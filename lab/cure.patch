@@ -1,63 +1,134 @@
-diff --git a/web/compatibility/src/suite/areas/turning.ts b/web/compatibility/src/suite/areas/turning.ts
-index 201a69e..1535cea 100644
---- a/web/compatibility/src/suite/areas/turning.ts
-+++ b/web/compatibility/src/suite/areas/turning.ts
-@@ -62,6 +62,58 @@ const hasNoFullScreen = (target: Target) => target.kind === 'android' && target.
- area(() => {
- 	// On a phone, turned, the message covers the dialog (suite/upright.ts); turned back, the dialog must be as
- 	// it was all the same, though the message changed the page's width and what it showed meanwhile.
-+	scenario('lab a button without marks', async (_t, c) => {
-+		const d = c.device;
-+		const { PNG } = await import('pngjs');
-+		const { writeFile } = await import('node:fs/promises');
-+		const { layerNamed, openLayer } = await import('../layers.ts');
-+		const keep = async (name: string) => {
-+			const shot = await d.screenshot('screen');
-+			await writeFile(`${c.results}/lab-${name}.png`, shot);
-+			return PNG.sync.read(shot);
-+		};
-+		const differ = (a: InstanceType<typeof PNG>, b: InstanceType<typeof PNG>) => {
-+			let n = 0;
-+			// Below the status bar, whose clock goes on.
-+			for (let i = a.width * 90 * 4; i < a.data.length; i += 4 * 37) if (Math.abs(a.data[i]! - b.data[i]!) > 12) n++;
-+			return n;
-+		};
-+		const says = async () => {
-+			const v = await d.call('viewport', [], { again: true });
-+			const open = (await d.call('standing', [], { again: true })).dialog;
-+			return `dialog ${open}, scrolled ${Math.round(v.scrollY)}, visible ${Math.round(v.visual.width)}x${Math.round(v.visual.height)}@${Math.round(v.visual.offsetLeft)},${Math.round(v.visual.offsetTop)} of ${v.innerWidth}x${v.innerHeight}`;
-+		};
-+		let good = 0;
-+		for (let round = 1; round <= 24; round++)
-+			try {
-+				await openLayer(d, c.site, layerNamed('coffeecapp-delete'));
-+				good++;
-+			} catch (error) {
-+				console.log(`LAB ${round} failed ${String(error).slice(0, 420)}`);
-+				if (!String(error).includes('no marker')) continue;
-+				console.log(`LAB ${round} after ${good} good: ${await says()}`);
-+				const at = await d.call('target', [], { again: true });
-+				if (!at) {
-+					console.log(`LAB ${round}: the button is gone`);
-+					continue;
-+				}
-+				const bars = await d.bars!.measure();
-+				const scale = at.viewport.devicePixelRatio * at.viewport.visual.scale;
-+				const x = Math.round((at.rect.x + at.rect.width / 2 - at.viewport.visual.offsetLeft) * scale);
-+				const y = Math.round(bars.top + (at.rect.y + at.rect.height / 2 - at.viewport.visual.offsetTop) * scale);
-+				const before = await keep(`${round}-before`);
-+				await d.call('pressArm', []).catch((e) => console.log(`LAB ${round} arm ${String(e).slice(0, 100)}`));
-+				// A finger's tap on the place the page has it at.
-+				await d.swipe({ x, y }, { x, y }, 120);
-+				for (const wait of [700, 2500, 6000]) {
-+					await delay(wait);
-+					const now = await keep(`${round}-after-${wait}`);
-+					console.log(`LAB ${round} tapped ${x},${y}, ${wait} ms on: ${await says()}; ${differ(before, now)} points of the picture are others; the press ${JSON.stringify(await d.call('pressSeen', []).catch((e) => String(e).slice(0, 100)))}`);
-+				}
-+			}
-+		console.log(`LAB ${good} of 24 opened`);
-+	}, { timeout: 60 * 60_000 });
+diff --git a/web/compatibility/src/devices/android/closeTabs.test.ts b/web/compatibility/src/devices/android/closeTabs.test.ts
+index 7213b99..57e3d0d 100644
+--- a/web/compatibility/src/devices/android/closeTabs.test.ts
++++ b/web/compatibility/src/devices/android/closeTabs.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { closeTabs, inNoTab, numbersTabs, TabStuck, type TabDriver } from './closeTabs.ts';
++import { closeTabs, inNoTab, numbersTabs, pagesSaid, tabsBeside, TabStuck, type TabDriver } from './closeTabs.ts';
+ import { afterRebuild } from './page.ts';
+ 
+ const DIED = 'session deleted';
+@@ -109,6 +109,19 @@ test("a page Chrome keeps in no tab is not taken for a tab a scenario opened", (
+ 	for (const unread of [undefined, null, {}, 'no answer', [null]]) assert.deepEqual(inNoTab(unread, main, [kept], true), []);
+ });
+ 
++test('a driver that begins on a page in no tab is sent to the tab, and one on a tab stays', () => {
++	const [tab, kept] = ['2D583416711892F07C0CFAF815B736BC', '1F454468E58F27428D08821CCFDDC66A'];
++	const page = (id: string) => ({ id, type: 'page', url: '' });
++	const list = [page(kept), page('0')];
++	assert.deepEqual(tabsBeside(list, kept, [kept, tab]), [tab]);
++	assert.equal(tabsBeside(list, tab, [kept, tab]), undefined, 'on the tab');
++	assert.deepEqual(tabsBeside(list, kept, [kept]), [], 'the tab is not there yet');
++	assert.equal(tabsBeside([page(tab), page(kept)], kept, [kept, tab]), undefined, 'a browser that gives its tabs no numbers');
++	for (const unread of [undefined, {}, [null]]) assert.equal(tabsBeside(unread, kept, [kept, tab]), undefined);
++	assert.equal(pagesSaid([page('0')], [tab]), `page 0 ; the driver's handles: ${tab}`);
++	assert.equal(pagesSaid(undefined, []), "no list; the driver's handles: ");
++});
 +
- 	scenario('dialog after turning twice', async (t, c) => {
- 		const d = c.device;
- 		const upright = staysUpright(c.target, c.screen);
+ test('a page in no tab is not followed for the tab the browser builds again, also while it is alone', () => {
+ 	const [main, next, kept] = ['2D583416711892F07C0CFAF815B736BC', '6B0C6B5B1E0F4C0FA0F3C3B8E1E9A001', '1F454468E58F27428D08821CCFDDC66A'];
+ 	const page = (id: string) => ({ id, type: 'page', url: '' });
+diff --git a/web/compatibility/src/devices/android/closeTabs.ts b/web/compatibility/src/devices/android/closeTabs.ts
+index 5908683..1409ee3 100644
+--- a/web/compatibility/src/devices/android/closeTabs.ts
++++ b/web/compatibility/src/devices/android/closeTabs.ts
+@@ -32,6 +32,21 @@ export function inNoTab(list: unknown, main: string, handles: readonly string[],
+ 	return handles.filter((h) => ids.has(h));
+ }
+ 
++/**
++ * The driver's tabs where it is itself, as a session begins, on a page in no tab (`inNoTab`): that one is there by its
++ * target's id beside tabs with numbers. Empty while none is among its handles yet; undefined where the driver is on a
++ * tab, or the list does not say. A script sent to such a page got no answer, and the browser was taken for dead: so it is
++ * concluded from two starts of Chrome 159 on Android 12 and 13 (CI run 53256142926).
++ */
++export function tabsBeside(list: unknown, on: string, handles: readonly string[]): string[] | undefined {
++	const ids = pageIds(list);
++	return ids.has(on) && [...ids].some((id) => /^\d+$/.test(id)) ? handles.filter((h) => !ids.has(h)) : undefined;
++}
++
++/** What the browser's list says of its pages, and the driver's handles, for the log. */
++export const pagesSaid = (list: unknown, handles: readonly string[]) =>
++	`${Array.isArray(list) ? list.map((t) => (t ?? {}) as Record<string, unknown>).map((t) => `${String(t.type)} ${String(t.id)} ${String(t.url).slice(0, 80)}`).join(', ') || 'nothing' : 'no list'}; the driver's handles: ${handles.join(', ')}`;
++
+ /** Whether a browser's list gives its tabs numbers: one of them has one, and the device's own tab is not there by its target's id. */
+ export function numbersTabs(list: unknown, main: string): boolean {
+ 	const ids = pageIds(list);
+diff --git a/web/compatibility/src/devices/android/joined.test.ts b/web/compatibility/src/devices/android/joined.test.ts
+index 44df717..093faa9 100644
+--- a/web/compatibility/src/devices/android/joined.test.ts
++++ b/web/compatibility/src/devices/android/joined.test.ts
+@@ -379,6 +379,22 @@ test("a new tab is told from a page of the browser's own by the socket the brows
+ 	await device.close();
+ });
+ 
++test('a start that finds the driver on a page in no tab goes on in the tab', async () => {
++	const { state } = phone('com.opera.browser', '105.1.5290.92006');
++	appium.contexts = ['NATIVE_APP', 'WEBVIEW_com.opera.browser'];
++	android.devtools = () => [{ type: 'page', id: '7' }, { type: 'page', id: 'tab-1' }];
++	// The tab is among the driver's handles only when they are asked for again.
++	let asks = 0;
++	Object.defineProperty(state, 'handles', { configurable: true, get: () => (++asks > 1 ? ['tab-1', 'tab-2'] : ['tab-1']) });
++	const device = await start(target({ browser: 'opera' }));
++	assert.equal(asked.findLast((said) => said.includes('POST /window ')), 'session  POST /window {"handle":"tab-2"}');
++	assert.ok(device.startNotes!().some((note) => note.includes('keeps in no tab: it went to the tab')));
++	await device.close();
++	// None at all: a browser that cannot be driven, said in those words.
++	Object.defineProperty(state, 'handles', { configurable: true, get: () => ['tab-1'] });
++	await assert.rejects(start(target({ browser: 'opera' })), /keeps in no tab, and no tab is among its handles/);
++});
++
+ test('a tab the page opens by its own click is looked for from that click on', async () => {
+ 	const { device, through } = await firefox('162.0.1');
+ 	await device.press(BUTTON);
+diff --git a/web/compatibility/src/devices/android/page/tabs.ts b/web/compatibility/src/devices/android/page/tabs.ts
+index 91172d7..affeab9 100644
+--- a/web/compatibility/src/devices/android/page/tabs.ts
++++ b/web/compatibility/src/devices/android/page/tabs.ts
+@@ -9,7 +9,7 @@ import type { AndroidSetup, Common, Notes } from '../parts.ts';
+ import type { Handles, Reached } from '../start/reached.ts';
+ import { afterRebuild, Claims, isDead, openedDocument, ProbeChannel, WebDriverChannel, type PageChannel } from '../page.ts';
+ import { tabsOpen, type UiNode } from '../ui.ts';
+-import { closeTabs, inNoTab, numbersTabs, TabStuck } from '../closeTabs.ts';
++import { closeTabs, inNoTab, numbersTabs, pagesSaid, tabsBeside, TabStuck } from '../closeTabs.ts';
+ import { BACK } from '../keys.ts';
+ 
+ /**
+@@ -80,12 +80,32 @@ export class Tabs {
+ 	/** The tab the driver is on is this device's own; every tab there now is not a new one. */
+ 	async adoptWindows() {
+ 		const handles = this.#handles;
+-		const [handle, all] = await this.#d.web(async (b) => [await b.getWindowHandle(), await b.getWindowHandles()] as const);
++		const { handle, all, pages } = await this.#onATab();
+ 		if (handles) handles.main = handles.current = handle;
+ 		this.#startHandles = new Set(all);
+ 		this.#known = new Set(all);
+-		this.#numbered = numbersTabs(await this.#pages(), handle);
+-		if (this.#app?.engine === 'chromium') console.log(`${this.info.browser}'s own list ${this.#numbered ? 'numbers its tabs: a page of its own in no tab is told from them' : 'gives its tabs no numbers: every page counts as a tab'}`);
++		this.#numbered = numbersTabs(pages, handle);
++		if (this.#app?.engine === 'chromium') console.log(`${this.info.browser}'s own list ${this.#numbered ? 'numbers its tabs: a page of its own in no tab is told from them' : 'gives its tabs no numbers: every page counts as a tab: ' + pagesSaid(pages, all)}`);
++	}
++
++	/** The tab the driver is on, taken there first where it is on a page in no tab (`tabsBeside`); with all it has, and the browser's list. */
++	async #onATab(): Promise<{ handle: string; all: string[]; pages: unknown }> {
++		for (const end = Date.now() + 5000; ; await this.#d.sleep(500)) {
++			const [on, all] = await this.#d.web(async (b) => [await b.getWindowHandle(), await b.getWindowHandles()] as const);
++			const pages = await this.#pages();
++			const beside = this.#app?.engine === 'chromium' ? tabsBeside(pages, on, all) : undefined;
++			if (!beside) return { handle: on, all, pages };
++			console.log(`${this.info.browser}: the driver is on ${on}, a page in no tab. ${pagesSaid(pages, all)}`);
++			const [tab] = beside;
++			if (tab) {
++				await this.#d.web((b) => b.switchToWindow(tab));
++				const line = `The driver was on a page ${this.info.browser} keeps in no tab: it went to ${beside.length > 1 ? `the first of ${beside.length} tabs` : 'the tab'}`;
++				console.log(`::notice title=Driver in no tab::${this.info.system}: ${line}`);
++				this.#notes.startNotes.push(line);
++				return { handle: tab, all, pages };
++			}
++			if (Date.now() > end) throw new DeviceDied(`The driver is on a page ${this.info.browser} keeps in no tab, and no tab is among its handles`);
++		}
+ 	}
+ 
+ 	/** What the browser's DevTools socket lists on `/json/list`; undefined where it could not be read. */
