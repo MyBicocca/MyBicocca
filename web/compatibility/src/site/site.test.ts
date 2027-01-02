@@ -510,6 +510,21 @@ describe('collection', () => {
 		assert.deepEqual(site.sourceless, []);
 	});
 
+	it('keeps apart what Firefox brought about as it left a page, and takes it for no error', async () => {
+		site.reset();
+		await get('demo', '__ci/error', { method: 'POST', body: JSON.stringify({ kind: 'left', page: '/elearning', message: 'Error: cut', stack: 'at a.js:1', at: 772 }) });
+		assert.deepEqual(site.errors, []);
+		assert.deepEqual(untagged(site.left), ['Error: cut (/elearning, 772 ms)']);
+		const { generation } = await setup('demo');
+		site.reset();
+		assert.deepEqual(site.left, []);
+		// Told as the scenario after it had begun: counted there, by its own number.
+		await get('demo', '__ci/error', { method: 'POST', body: JSON.stringify({ kind: 'left', page: '/', message: 'Error: late', at: 9, generation }) });
+		assert.deepEqual(site.left, [`#${generation} Error: late (/, 9 ms)`]);
+		assert.deepEqual(site.errors, []);
+		site.reset();
+	});
+
 	it('drops reports from a document of an earlier scenario', async () => {
 		site.reset();
 		const { generation } = await setup('demo');

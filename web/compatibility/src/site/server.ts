@@ -163,6 +163,7 @@ class TestSite implements Site {
 
 	readonly errors: string[] = [];
 	readonly sourceless: SourcelessError[] = [];
+	readonly left: string[] = [];
 	readonly requests: string[] = [];
 	readonly probe?: ProbeServer;
 
@@ -311,6 +312,7 @@ class TestSite implements Site {
 		Object.assign(this, this.#defaults());
 		this.errors.length = 0;
 		this.sourceless.length = 0;
+		this.left.length = 0;
 		this.#droppedErrors = 0;
 		this.#asked.clear();
 		this.#university?.reset();
@@ -473,6 +475,11 @@ class TestSite implements Site {
 		if (!report?.success)
 			return c.text('Expected one JSON ErrorReport {kind, page, message, stack?, at}', 400);
 		const { kind, page, message, stack, at, thrown, generation = this.#generation } = report.data;
+		// Before the line below: it fails no scenario, and one that comes late, its page left between two, counts too.
+		if (kind === 'left') {
+			keep(this.left, `#${generation} ${clip(message, 2000)} (${clip(page, 300)}, ${Math.round(at)} ms)`, ERRORS_KEPT);
+			return c.body(null, 204);
+		}
 		// A document of an earlier scenario, reporting as it goes: not this scenario's error.
 		if (generation < this.#generation) return c.body(null, 204);
 		if (kind === 'outside') {
